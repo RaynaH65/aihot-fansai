@@ -30,9 +30,16 @@ export default async function handler(req, res) {
   const weeklyParam = u.searchParams.get('weekly');
 
   try {
-    // 只跑周报（手动补期用）
+    // 只跑周报（手动补期用）。weeksAgo=N 回补更早的第 N 周（0=上一个完整周）
     if (weeklyParam === 'only') {
-      return res.status(200).json({ ok: true, weekly: await buildWeekly({ force: false }) });
+      const back = Math.min(Math.max(parseInt(u.searchParams.get('weeksAgo') || '0', 10) || 0, 0), 12);
+      return res.status(200).json({
+        ok: true,
+        weekly: await buildWeekly({
+          now: new Date(Date.now() - back * 7 * 86400_000),
+          force: u.searchParams.get('force') === '1',
+        }),
+      });
     }
 
     // mode=all 抓全量（不只精选），take=100 接近公开 API 的全部当前窗口。

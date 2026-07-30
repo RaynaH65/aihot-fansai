@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 // ============ 常量 ============
 
@@ -128,6 +128,9 @@ const I = {
   moon: 'M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z',
   auto: 'M4 5h16v11H4z|M9 20h6|M12 16v4',
   copies: 'M8 3h13v13|M3 8h13v13H3z',
+  share: 'M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7|M12 15V3|M8 7l4-4 4 4',
+  star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z',
+  check: 'M4 12.5l5 5L20 6.5',
 };
 
 // 来源归一到「出处」：X：Testing Catalog (@x) → X；The Decoder：AI News（RSS）→ The Decoder
@@ -136,6 +139,108 @@ const shortSource = (s) =>
     .split(/[：:]/)[0]
     .replace(/（.*$/, '')
     .trim();
+
+// ---- 收藏（存本机 localStorage：内部站点没有登录体系，每人一份自己的收藏） ----
+
+const STAR_KEY = 'fansai-starred';
+const readStarred = () => {
+  try { return JSON.parse(localStorage.getItem(STAR_KEY) || '[]'); } catch { return []; }
+};
+
+function useStarred() {
+  const [list, setList] = useState(readStarred);
+  // 多标签页之间同步
+  useEffect(() => {
+    const onStorage = (e) => { if (e.key === STAR_KEY) setList(readStarred()); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  const persist = (next) => {
+    setList(next);
+    try { localStorage.setItem(STAR_KEY, JSON.stringify(next)); } catch { /* 满了就算了 */ }
+  };
+  const toggle = (item) => {
+    const has = list.some((s) => s.url === item.url);
+    persist(
+      has
+        ? list.filter((s) => s.url !== item.url)
+        : [
+            {
+              url: item.url,
+              permalink: item.permalink || null,
+              title: item.title,
+              summary: (item.summary || '').slice(0, 200),
+              source: item.source,
+              category: item.category,
+              image: item.image || null,
+              publishedAt: item.publishedAt,
+              savedAt: new Date().toISOString(),
+            },
+            ...list,
+          ]
+    );
+  };
+  const isStarred = (url) => list.some((s) => s.url === url);
+  return { starred: list, toggle, isStarred };
+}
+
+const StarCtx = createContext({ starred: [], toggle: () => {}, isStarred: () => false });
+
+function StarButton({ item, className = '', hideUntilHover = false }) {
+  const { toggle, isStarred } = useContext(StarCtx);
+  const on = isStarred(item.url);
+  // 已收藏的常亮；没收藏的平时藏起来，鼠标划过卡片才出现，避免每张卡都挂个星星
+  const vis = hideUntilHover && !on ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : '';
+  return (
+    <button
+      type="button"
+      aria-label={on ? '取消收藏' : '收藏'}
+      title={on ? '取消收藏' : '收藏'}
+      onClick={(e) => { e.stopPropagation(); toggle(item); }}
+      className={`flex-none transition-all ${vis} ${on ? 'text-[var(--color-signal)]' : 'text-[var(--color-mute-2)] hover:text-[var(--color-signal)]'} ${className}`}
+    >
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round">
+        <path d={I.star} />
+      </svg>
+    </button>
+  );
+}
+
+// ---- 分享：复制当前视图的链接（?v= 参数，见 App 的路由同步） ----
+
+function ShareButton({ href, label = '分享', compact = false }) {
+  const [done, setDone] = useState(false);
+  const copy = async (e) => {
+    e.stopPropagation();
+    const link = href || window.location.href;
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      // 非 https 或没授权时退回到临时 textarea
+      const ta = document.createElement('textarea');
+      ta.value = link;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch { /* ignore */ }
+      ta.remove();
+    }
+    setDone(true);
+    setTimeout(() => setDone(false), 1600);
+  };
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      title={done ? '链接已复制' : '复制链接分享'}
+      className={`inline-flex items-center gap-1.5 transition-colors ${
+        done ? 'text-[var(--color-accent)]' : 'text-[var(--color-mute)] hover:text-[var(--color-accent)]'
+      }`}
+    >
+      <Icon d={done ? I.check : I.share} className="w-4 h-4" />
+      {!compact && <span className="tape">{done ? '已复制' : label}</span>}
+    </button>
+  );
+}
 
 // ---- 主题（auto=跟随系统 / light / dark）----
 function useTheme() {
@@ -297,7 +402,7 @@ function NewsCard({ item, onOpen, dense = false }) {
   return (
     <article
       onClick={() => onOpen(item)}
-      className="card-hover group cursor-pointer bg-[var(--color-card)] border border-[var(--color-line)] rounded-xl overflow-hidden"
+      className="card-hover group cursor-pointer bg-[var(--color-card)] border border-[var(--color-line)] rounded-lg overflow-hidden"
     >
       {/* 移动端：图在上方通栏 */}
       {item.image && (
@@ -310,8 +415,10 @@ function NewsCard({ item, onOpen, dense = false }) {
           <div className="flex items-center gap-3 mb-2">
             <CatTag category={item.category} />
             <span className="text-[11px] text-[var(--color-mute-2)] truncate">{item.source}</span>
+            <span className="flex-1" />
+            <StarButton item={item} hideUntilHover />
           </div>
-          <h3 className="text-[15.5px] font-semibold leading-snug text-[var(--color-ink)] mb-1.5 group-hover:text-[var(--color-accent)] transition-colors">
+          <h3 className="text-[15.5px] font-bold leading-snug tracking-[-0.02em] text-[var(--color-ink)] mb-1.5 group-hover:text-[var(--color-accent)] transition-colors">
             {item.selected && <Icon d={I.spark} className="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5 text-[var(--color-signal)]" />}
             {item.title}
           </h3>
@@ -366,7 +473,7 @@ function DateDivider({ k, count, collapsed, onToggle }) {
       className="w-full flex items-center gap-3 mb-3 mt-1 sm:pl-[68px] py-1.5 select-none cursor-pointer group"
     >
       <Icon d={I.chev} className={`w-3.5 h-3.5 flex-none text-[var(--color-mute-2)] transition-transform ${collapsed ? '-rotate-90' : ''}`} />
-      <span className="text-[15px] masthead font-bold text-[var(--color-ink)]">{dateLabel(k)}</span>
+      <span className="text-[15px] masthead text-[var(--color-ink)]">{dateLabel(k)}</span>
       <span className="tape text-[var(--color-mute-2)]">{k.replaceAll('-', '.')}</span>
       <span className="flex-1 h-px bg-[var(--color-line-2)] group-hover:bg-[var(--color-line)] transition-colors" />
       <span className="tape text-[var(--color-mute-2)]">{count} 条</span>
@@ -392,33 +499,34 @@ function HotTopics() {
 
   if (!topics || topics.length === 0) return null;
   return (
-    <section className="mb-8 rounded-xl border border-[var(--color-line)] bg-[var(--color-card)] overflow-hidden anim-rise">
-      <div className="flex items-center gap-3 px-5 pt-4 pb-3">
-        <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
-        <h2 className="text-[15px] masthead font-bold">当前热点</h2>
-        <span className="tape text-[var(--color-mute-2)]">全网多信源同时报道 · AI HOT</span>
+    // 整块反色：深色主题下是亮块、浅色主题下是黑块。信息流一路平铺时靠它切一刀
+    <section className="panel-invert mb-8 rounded-lg overflow-hidden anim-rise">
+      <div className="flex items-baseline gap-3 px-5 sm:px-6 pt-5 pb-4">
+        <h2 className="masthead text-[19px] leading-none">当前热点</h2>
+        <span className="tape">全网多信源同时报道 · AI HOT</span>
       </div>
       <ul>
         {topics.map((t, i) => {
           const isOpen = open === i;
           return (
-            <li key={t.id} className="border-t border-[var(--color-line-2)]">
-              <div className="flex items-baseline gap-3 px-5 py-2.5">
-                <span className={`font-mono text-[13px] w-4 flex-none ${i < 3 ? 'text-[var(--color-signal)]' : 'text-[var(--color-mute-2)]'}`}>
-                  {i + 1}
+            <li key={t.id} style={{ borderColor: 'var(--invert-line)' }} className="border-t">
+              <div className="flex items-baseline gap-4 px-5 sm:px-6 py-3">
+                <span className="figure text-[22px] leading-none w-7 flex-none tabular-nums" style={{ opacity: i < 3 ? 0.85 : 0.35 }}>
+                  {String(i + 1).padStart(2, '0')}
                 </span>
                 <a
                   href={t.permalink || t.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex-1 min-w-0 text-[14px] leading-snug text-[var(--color-ink)] hover:text-[var(--color-accent)] transition-colors"
+                  className="flex-1 min-w-0 text-[15px] font-medium leading-snug tracking-[-0.01em] hover:underline underline-offset-4 decoration-1"
                 >
                   {t.title}
                 </a>
                 <button
                   type="button"
                   onClick={() => setOpen(isOpen ? null : i)}
-                  className="flex-none tape text-[var(--color-mute-2)] hover:text-[var(--color-accent)] transition-colors inline-flex items-center gap-1"
+                  className="flex-none tape inline-flex items-center gap-1 hover:opacity-100 transition-opacity"
+                  style={{ opacity: 0.65 }}
                   title="查看信源"
                 >
                   {t.sourceCount} 个信源
@@ -426,9 +534,9 @@ function HotTopics() {
                 </button>
               </div>
               {isOpen && (
-                <div className="px-5 pb-3 pl-12 flex flex-wrap gap-x-3 gap-y-1">
+                <div className="px-5 sm:px-6 pb-4 pl-[60px] flex flex-wrap gap-x-3 gap-y-1">
                   {t.sourceNames.map((n) => (
-                    <span key={n} className="text-[11.5px] text-[var(--color-mute)]">{n}</span>
+                    <span key={n} className="text-[11.5px]" style={{ color: 'var(--invert-mute)' }}>{n}</span>
                   ))}
                 </div>
               )}
@@ -486,7 +594,7 @@ function DailyView({ data, onOpen }) {
             key={e.date}
             onClick={() => setDate(i === 0 ? null : e.date)}
             title={e.leadTitle || e.date}
-            className={`flex-none px-2.5 py-1 rounded-md text-[12px] font-mono transition-colors ${
+            className={`flex-none px-2.5 py-1 rounded text-[12px] font-mono transition-colors ${
               active ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-mute)] hover:text-[var(--color-ink-2)]'
             }`}
           >
@@ -516,7 +624,7 @@ function DailyView({ data, onOpen }) {
         <section key={i} className="anim-rise" style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}>
           <div className="flex items-center gap-3 mb-4">
             <CatTag category={labelMap[s.label] || 'tip'} />
-            <h2 className="text-[17px] masthead font-bold text-[var(--color-ink)]">{s.label}</h2>
+            <h2 className="text-[17px] masthead text-[var(--color-ink)]">{s.label}</h2>
             <span className="flex-1 h-px bg-[var(--color-line-2)]" />
             <span className="tape text-[var(--color-mute-2)]">{s.items.length} 条</span>
           </div>
@@ -527,9 +635,9 @@ function DailyView({ data, onOpen }) {
                 href={it.sourceUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="card-hover block bg-[var(--color-card)] border border-[var(--color-line)] rounded-xl px-5 py-4"
+                className="card-hover block bg-[var(--color-card)] border border-[var(--color-line)] rounded-lg px-5 py-4"
               >
-                <div className="text-[14.5px] font-semibold text-[var(--color-ink)] mb-1">{it.title}</div>
+                <div className="text-[14.5px] font-bold tracking-[-0.02em] text-[var(--color-ink)] mb-1">{it.title}</div>
                 <p className="text-[13px] text-[var(--color-mute)] leading-relaxed clamp-2 whitespace-pre-line">{it.summary}</p>
                 <div className="tape text-[var(--color-mute-2)] mt-2.5 truncate !normal-case !tracking-normal">{it.sourceName}</div>
               </a>
@@ -582,7 +690,7 @@ function WeeklyView({ data }) {
               <button
                 key={w.week}
                 onClick={() => setWeek(i === 0 ? null : w.week)}
-                className={`flex-none px-2.5 py-1 rounded-md text-[12px] font-mono transition-colors ${
+                className={`flex-none px-2.5 py-1 rounded text-[12px] font-mono transition-colors ${
                   active ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-mute)] hover:text-[var(--color-ink-2)]'
                 }`}
               >
@@ -599,7 +707,7 @@ function WeeklyView({ data }) {
       </div>
 
       {r.lead && (
-        <div className="rounded-xl bg-[var(--color-accent-soft)] border border-[rgba(141,156,255,0.16)] px-5 py-4 mb-6">
+        <div className="rounded-lg bg-[var(--color-accent-soft)] border border-[rgba(141,156,255,0.16)] px-5 py-4 mb-6">
           <div className="tape text-[var(--color-accent)] mb-2">本周脉络</div>
           <p className="text-[15px] leading-[1.85] text-[var(--color-ink)]">{r.lead}</p>
         </div>
@@ -609,7 +717,7 @@ function WeeklyView({ data }) {
         {r.sections.map((s) => (
           <section key={s.topicKey} className="border-t border-[var(--color-line-2)] pt-5">
             <div className="flex items-baseline gap-3 mb-2.5">
-              <h2 className="text-[16px] masthead font-bold text-[var(--color-ink)]">{s.topic}</h2>
+              <h2 className="text-[16px] masthead text-[var(--color-ink)]">{s.topic}</h2>
               <span className="tape text-[var(--color-mute-2)]">{s.count} 条</span>
             </div>
             <p className="text-[14.5px] leading-relaxed text-[var(--color-ink-2)] mb-3">{s.headline}</p>
@@ -661,7 +769,7 @@ function WeeklyView({ data }) {
       </div>
 
       {r.signals?.length > 0 && (
-        <section className="mt-8 rounded-xl border border-[var(--color-line)] bg-[var(--color-card)] px-5 py-4">
+        <section className="mt-8 rounded-lg border border-[var(--color-line)] bg-[var(--color-card)] px-5 py-4">
           <div className="tape text-[var(--color-signal)] mb-2.5">跨方向信号</div>
           <div className="space-y-1.5">
             {r.signals.map((s, i) => (
@@ -699,7 +807,7 @@ function PlatformBadge({ platform }) {
   return (
     <span
       title={meta.name}
-      className="flex-none inline-grid place-items-center w-[22px] h-[22px] rounded-md border font-mono text-[9px] font-medium tracking-tight"
+      className="flex-none inline-grid place-items-center w-[22px] h-[22px] rounded border font-mono text-[9px] font-medium tracking-tight"
       style={{ color: meta.color, borderColor: 'var(--color-line)' }}
     >
       {meta.label}
@@ -769,7 +877,7 @@ function SocialCard({ post, showTopic = false, rank = null }) {
       role="link"
       tabIndex={0}
       onKeyDown={(e) => e.key === 'Enter' && window.open(post.url, '_blank', 'noopener')}
-      className="card-hover cursor-pointer bg-[var(--color-card)] border border-[var(--color-line)] rounded-xl px-4 pt-4 pb-3 flex flex-col"
+      className="card-hover cursor-pointer bg-[var(--color-card)] border border-[var(--color-line)] rounded-lg px-4 pt-4 pb-3 flex flex-col"
     >
       {/* 头部：作者 + 角色标注 + 平台 + 上升 */}
       <div className="flex items-center gap-2.5 mb-3">
@@ -875,7 +983,7 @@ function SortToggle({ sort, onChange }) {
         <button
           key={o.k}
           onClick={() => onChange(o.k)}
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[12px] transition-colors ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded text-[12px] transition-colors ${
             sort === o.k ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-mute)] hover:text-[var(--color-ink-2)]'
           }`}
         >
@@ -907,7 +1015,7 @@ function SocialStrip({ topicKey }) {
 
   if (posts && posts.length === 0) {
     return (
-      <div className="mb-8 rounded-xl border border-dashed border-[var(--color-line)] px-5 py-4">
+      <div className="mb-8 rounded-lg border border-dashed border-[var(--color-line)] px-5 py-4">
         <span className="tape text-[var(--color-mute-2)]">
           社媒声量 · {status?.enabled === false || !status?.count ? '数据源就绪后每日自动抓取（需配置 APIFY_TOKEN）' : '该专题近 7 天暂无高互动帖'}
         </span>
@@ -918,7 +1026,7 @@ function SocialStrip({ topicKey }) {
     <section className="mb-8">
       <div className="flex items-center gap-3 mb-3.5">
         <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
-        <h2 className="text-[15px] masthead font-bold">社媒声量</h2>
+        <h2 className="text-[15px] masthead">社媒声量</h2>
         <span className="tape text-[var(--color-mute-2)]">多平台 · 近 7 天</span>
         <span className="flex-1" />
         <SortToggle sort={sort} onChange={setSort} />
@@ -968,7 +1076,7 @@ function SocialBoard() {
     <div>
       <div className="flex items-center gap-3 mb-3.5">
         <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
-        <h2 className="text-[15px] masthead font-bold">全部帖子</h2>
+        <h2 className="text-[15px] masthead">全部帖子</h2>
         <span className="tape text-[var(--color-mute-2)]">近 7 天 · 按{sort === 'rising' ? '上升' : '热度'}排序</span>
         <span className="flex-1 h-px bg-[var(--color-line-2)]" />
       </div>
@@ -979,7 +1087,7 @@ function SocialBoard() {
             <button
               key={p.key || 'all'}
               onClick={() => setPlatform(p.key)}
-              className={`flex-none px-2.5 py-1 rounded-md text-[12px] font-mono transition-colors ${
+              className={`flex-none px-2.5 py-1 rounded text-[12px] font-mono transition-colors ${
                 platform === p.key ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-mute)] hover:text-[var(--color-ink-2)]'
               }`}
             >
@@ -993,7 +1101,7 @@ function SocialBoard() {
           <button
             key={t.key}
             onClick={() => setTopicFilter(t.key)}
-            className={`flex-none px-2.5 py-1 rounded-md text-[12px] transition-colors ${
+            className={`flex-none px-2.5 py-1 rounded text-[12px] transition-colors ${
               topicFilter === t.key ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-mute)] hover:text-[var(--color-ink-2)]'
             }`}
           >
@@ -1038,13 +1146,19 @@ function DetailView({ item, onBack }) {
   return (
     // 列表页流式撑满，但长文阅读保留 1080px 上限（一行 300 字符没法读）
     <div className="anim-rise max-w-[1080px]">
-      <button
-        type="button"
-        onClick={onBack}
-        className="mb-6 inline-flex items-center gap-1.5 tape text-[var(--color-mute)] hover:text-[var(--color-accent)] transition-colors"
-      >
-        <Icon d={I.back} className="w-4 h-4" /> 返回情报流
-      </button>
+      <div className="mb-6 flex items-center gap-4">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 tape text-[var(--color-mute)] hover:text-[var(--color-accent)] transition-colors"
+        >
+          <Icon d={I.back} className="w-4 h-4" /> 返回情报流
+        </button>
+        <span className="flex-1" />
+        {/* 分享单条 = 复制这条的原文链接（同事点开就是原文，比站内链接实用） */}
+        <ShareButton href={item.permalink || item.url} label="分享这条" />
+        <StarButton item={item} />
+      </div>
 
       <div className="flex items-center gap-3 mb-3">
         <CatTag category={item.category} />
@@ -1052,7 +1166,7 @@ function DetailView({ item, onBack }) {
         <span className="text-[11px] text-[var(--color-mute-2)] truncate">{item.source}</span>
       </div>
 
-      <h1 className="masthead text-[26px] sm:text-[32px] font-bold leading-snug text-[var(--color-ink)] mb-2">
+      <h1 className="masthead masthead-xl text-[28px] sm:text-[36px] leading-[1.15] text-[var(--color-ink)] mb-2">
         {item.title}
       </h1>
       {item.title_en && item.title_en !== item.title && (
@@ -1060,11 +1174,11 @@ function DetailView({ item, onBack }) {
       )}
 
       {item.image && (
-        <Thumb src={item.image} className="w-full max-h-[360px] object-cover rounded-xl border border-[var(--color-line)] mb-6" />
+        <Thumb src={item.image} className="w-full max-h-[360px] object-cover rounded-lg border border-[var(--color-line)] mb-6" />
       )}
 
       {item.highlights && item.highlights.length > 0 && (
-        <div className="rounded-xl bg-[var(--color-signal-soft)] border border-[rgba(232,180,90,0.2)] px-5 py-4 mb-4">
+        <div className="rounded-lg bg-[var(--color-signal-soft)] border border-[rgba(232,180,90,0.2)] px-5 py-4 mb-4">
           <div className="tape text-[var(--color-signal)] mb-2.5">亮点</div>
           <div className="space-y-1.5">
             {item.highlights.map((h, i) => (
@@ -1078,13 +1192,13 @@ function DetailView({ item, onBack }) {
       )}
 
       {item.reason && (
-        <div className="rounded-xl bg-[var(--color-accent-soft)] border border-[rgba(141,156,255,0.16)] px-5 py-4 mb-4">
+        <div className="rounded-lg bg-[var(--color-accent-soft)] border border-[rgba(141,156,255,0.16)] px-5 py-4 mb-4">
           <div className="tape text-[var(--color-accent)] mb-1.5">编辑判断</div>
           <p className="text-[14px] leading-relaxed text-[var(--color-ink)]">{item.reason}</p>
         </div>
       )}
 
-      <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-card)] px-5 py-4 mb-6">
+      <div className="rounded-lg border border-[var(--color-line)] bg-[var(--color-card)] px-5 py-4 mb-6">
         <div className="tape text-[var(--color-mute)] mb-2">AI 摘要</div>
         <p className="text-[14.5px] leading-[1.9] text-[var(--color-ink-2)] whitespace-pre-line">
           {item.summary || '（暂无摘要）'}
@@ -1101,7 +1215,7 @@ function DetailView({ item, onBack }) {
       </a>
 
       {item.dupes?.length > 0 && (
-        <section className="mt-8 rounded-xl border border-[var(--color-line)] px-5 py-4">
+        <section className="mt-8 rounded-lg border border-[var(--color-line)] px-5 py-4">
           <div className="tape text-[var(--color-mute)] mb-3">同一事件的其他来源</div>
           <div className="space-y-3">
             {item.dupes.map((d) => (
@@ -1122,7 +1236,7 @@ function DetailView({ item, onBack }) {
         <section className="mt-10">
           <div className="flex items-center gap-3 mb-3.5">
             <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
-            <h2 className="text-[15px] masthead font-bold">相关声量</h2>
+            <h2 className="text-[15px] masthead">相关声量</h2>
             <span className="tape text-[var(--color-mute-2)]">X 上关于「{socialQueryFor(item)}」的讨论</span>
           </div>
           <div className="space-y-3">
@@ -1130,6 +1244,40 @@ function DetailView({ item, onBack }) {
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+// ============ 我的收藏 ============
+
+function StarredView({ onOpen }) {
+  const { starred, toggle } = useContext(StarCtx);
+  if (!starred.length) {
+    return (
+      <Empty>
+        还没有收藏 —— 在任意卡片右上角点星标即可存下来
+        <div className="tape text-[var(--color-mute-2)] mt-2">收藏存在本机浏览器里，换设备不同步</div>
+      </Empty>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3 mb-1">
+        <span className="tape text-[var(--color-mute-2)]">{starred.length} 条 · 存在本机</span>
+        <span className="flex-1 h-px bg-[var(--color-line-2)]" />
+        <button
+          type="button"
+          onClick={() => { if (confirm(`清空全部 ${starred.length} 条收藏？`)) starred.slice().forEach(toggle); }}
+          className="tape text-[var(--color-mute-2)] hover:text-[var(--color-danger)] transition-colors"
+        >
+          清空
+        </button>
+      </div>
+      {starred.map((it, i) => (
+        <div key={it.url} className="anim-rise" style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}>
+          <NewsCard item={it} onOpen={onOpen} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -1147,7 +1295,7 @@ function NavItem({ active, label, sub, onClick, mono }) {
       }`}
     >
       {mono != null && (
-        <span className={`font-mono text-[10px] tabular-nums ${active ? 'text-[var(--color-accent)]' : 'text-[var(--color-mute-2)]'}`}>
+        <span className={`figure text-[13px] ${active ? 'text-[var(--color-accent)]' : 'text-[var(--color-mute-2)]'}`}>
           {mono}
         </span>
       )}
@@ -1159,6 +1307,8 @@ function NavItem({ active, label, sub, onClick, mono }) {
 }
 
 function SidebarContent({ nav, go }) {
+  const { starred } = useContext(StarCtx);
+  const starredCount = starred.length;
   return (
     <>
       <div className="tape text-[var(--color-mute-2)] px-3 pt-1 pb-2">浏览</div>
@@ -1188,15 +1338,42 @@ function SidebarContent({ nav, go }) {
         sub="RADAR"
         onClick={() => go({ view: 'social' })}
       />
+      <div className="tape text-[var(--color-mute-2)] px-3 pt-5 pb-2">我的</div>
+      <NavItem
+        active={nav.view === 'starred'}
+        label="我的收藏"
+        sub={starredCount ? String(starredCount) : 'STAR'}
+        onClick={() => go({ view: 'starred' })}
+      />
     </>
   );
 }
 
 // ============ 主应用 ============
 
+// 视图 ⇄ URL 的 ?v= 参数：让每个视图都有一条可以发给同事的链接。
+// 用查询参数而不是路径，是因为站点是 Vite SPA、Vercel 上没配 rewrites，路径会 404。
+function navToParam(nav) {
+  if (nav.view === 'topic') return nav.topic;
+  if (nav.view === 'social') return 'social';
+  if (nav.view === 'starred') return 'starred';
+  return nav.mode === 'selected' ? null : nav.mode; // 精选是默认视图，不带参数
+}
+function paramToNav(v) {
+  if (!v) return { view: 'mode', mode: 'selected' };
+  if (v === 'social') return { view: 'social' };
+  if (v === 'starred') return { view: 'starred' };
+  if (MODES.some((m) => m.key === v)) return { view: 'mode', mode: v };
+  if (TOPICS.some((t) => t.key === v)) return { view: 'topic', topic: v };
+  return { view: 'mode', mode: 'selected' };
+}
+
 export default function App() {
-  // nav: {view:'mode',mode} | {view:'topic',topic} | {view:'social'}
-  const [nav, setNav] = useState({ view: 'mode', mode: 'selected' });
+  // nav: {view:'mode',mode} | {view:'topic',topic} | {view:'social'} | {view:'starred'}
+  const [nav, setNav] = useState(() => {
+    try { return paramToNav(new URLSearchParams(window.location.search).get('v')); } catch { return { view: 'mode', mode: 'selected' }; }
+  });
+  const star = useStarred();
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
@@ -1249,6 +1426,14 @@ export default function App() {
     setCategory('all');
     setQuery('');
     setSubmittedQuery('');
+    // 同步到地址栏，右上角「分享」复制的就是这条链接
+    try {
+      const v = navToParam(next);
+      const url = new URL(window.location.href);
+      if (v) url.searchParams.set('v', v);
+      else url.searchParams.delete('v');
+      window.history.replaceState(window.history.state, '', url.toString());
+    } catch { /* ignore */ }
     window.scrollTo({ top: 0 });
   };
 
@@ -1269,9 +1454,9 @@ export default function App() {
   const activeTopic = nav.view === 'topic' ? TOPICS.find((t) => t.key === nav.topic) : null;
   const mode = nav.view === 'mode' ? nav.mode : 'all';
 
-  // 资讯请求 URL（社媒热榜视图不走这里）
+  // 资讯请求 URL（社媒热榜 / 我的收藏不走这里）
   const url = useMemo(() => {
-    if (nav.view === 'social') return null;
+    if (nav.view === 'social' || nav.view === 'starred') return null;
     if (nav.view === 'mode' && nav.mode === 'daily') return '/api/daily';
     if (nav.view === 'mode' && nav.mode === 'weekly') return '/api/weekly';
     // 专题：只传 key，关键词口径由后端 _topics.js 决定（前后端不再各存一份词表）
@@ -1306,15 +1491,21 @@ export default function App() {
 
   const currentMode = MODES.find((m) => m.key === mode);
   const headerLabel =
-    nav.view === 'social' ? '社媒热榜' : activeTopic ? activeTopic.label : currentMode?.label;
+    nav.view === 'social' ? '社媒热榜'
+      : nav.view === 'starred' ? '我的收藏'
+        : activeTopic ? activeTopic.label : currentMode?.label;
   const headerEn =
-    nav.view === 'social' ? 'SOCIAL RADAR' : activeTopic ? 'FOCUS TOPIC' : currentMode?.en;
+    nav.view === 'social' ? 'SOCIAL RADAR'
+      : nav.view === 'starred' ? 'STARRED'
+        : activeTopic ? 'FOCUS TOPIC' : currentMode?.en;
   const headerSub =
     nav.view === 'social'
       ? '重点专题在 X · Reddit · YouTube · Instagram 上的高热度 / 高增速内容'
-      : activeTopic
-        ? `跨全部历史聚合「${activeTopic.label}」相关情报与声量`
-        : currentMode?.subtitle;
+      : nav.view === 'starred'
+        ? '你标星的条目，存在本机浏览器'
+        : activeTopic
+          ? `跨全部历史聚合「${activeTopic.label}」相关情报与声量`
+          : currentMode?.subtitle;
 
   const items = data?.items || [];
   const grouped = useMemo(() => groupByDate(items), [items]);
@@ -1325,6 +1516,7 @@ export default function App() {
   const weekday = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][now.getDay()];
 
   return (
+   <StarCtx.Provider value={star}>
     <div className="min-h-screen flex">
       {/* ---- 桌面侧栏 ---- */}
       <aside className="hidden lg:flex w-[232px] flex-none border-r border-[var(--color-line-2)] bg-[var(--color-bg-2)]/80 backdrop-blur flex-col sticky top-0 h-screen overflow-y-auto">
@@ -1399,11 +1591,13 @@ export default function App() {
             <>
               {/* 报头 */}
               <header className="mb-7 anim-rise">
-                <div className="flex items-baseline justify-between border-b border-[var(--color-line)] pb-1.5 mb-4">
+                <div className="flex items-center justify-between gap-4 border-b border-[var(--color-line)] pb-1.5 mb-4">
                   <span className="tape text-[var(--color-mute)]">{headerEn}</span>
+                  <span className="flex-1" />
                   <span className="hidden sm:block tape text-[var(--color-mute-2)]">{dateStamp} {weekday} · 北京时间</span>
+                  <ShareButton compact />
                 </div>
-                <h1 className="masthead text-[30px] sm:text-[38px] font-bold tracking-tight leading-tight">
+                <h1 className="masthead masthead-xl text-[34px] sm:text-[44px] leading-[1.05]">
                   {headerLabel}
                 </h1>
                 <div className="flex items-center gap-3 mt-1.5">
@@ -1424,6 +1618,9 @@ export default function App() {
 
               {/* 社媒热榜视图 */}
               {nav.view === 'social' && <SocialBoard />}
+
+              {/* 我的收藏 */}
+              {nav.view === 'starred' && <StarredView onOpen={openItem} />}
 
               {/* 过滤栏（普通浏览模式） */}
               {nav.view === 'mode' && nav.mode !== 'daily' && nav.mode !== 'weekly' && (
@@ -1529,11 +1726,12 @@ export default function App() {
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           aria-label="返回顶部"
-          className="fixed bottom-6 right-5 z-40 w-10 h-10 rounded-full bg-[var(--color-card)] border border-[var(--color-line)] grid place-items-center text-[var(--color-mute)] hover:text-[var(--color-accent)] hover:border-[rgba(141,156,255,0.4)] transition-all shadow-lg"
+          className="fixed bottom-6 right-5 z-40 w-10 h-10 rounded bg-[var(--color-card)] border border-[var(--color-line)] grid place-items-center text-[var(--color-mute)] hover:text-[var(--color-accent)] hover:border-[var(--hover-border)] transition-colors"
         >
           <Icon d={I.up} className="w-4 h-4" />
         </button>
       )}
     </div>
+   </StarCtx.Provider>
   );
 }
