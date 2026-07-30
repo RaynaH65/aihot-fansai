@@ -1,22 +1,19 @@
-// Vercel Serverless Function: /api/* → aihot.virxact.com/api/public/*
+// Vercel Serverless Function: /api/* → aihot.virxact.com/api/v1/*（2026-07-30 迁移，见 _upstream.js）
 // - 合并 HuggingFace Daily Papers + arXiv RSS（见 _feed.js）
 // - 富化：翻译(MiniMax)/推荐理由/亮点/配图 —— 请求路径只查库应用（零 LLM 时延），
 //   缺的在响应后台补齐（waitUntil），下一次访问就有
+// - /api/hot-topics：上游全网多信源热点；/api/daily(+?date)、/api/dailies：日报与往期归档
 // - /api/social：重点关注专题的社媒声量（Apify 定时抓，存 Neon）
+// - /api/weekly：FansAI 自建周报（六个重点方向 + 社媒声量，见 _weekly.js）
 // - 配了 DATABASE_URL 时，把抓到的条目囤进 Neon，并让搜索跨全部历史
 import { buildMergedItems } from './_feed.js';
 import { dbEnabled, searchItems, searchTopicItems, querySocialPosts, socialStatus } from './_db.js';
 import { topicByKey, topicUpstreamQuery } from './_topics.js';
 import { clusterItems } from './_cluster.js';
 import { readStories } from './_stories.js';
+import { fetchHotTopics, fetchDaily, fetchDailyArchive } from './_upstream.js';
+import { readWeekly } from './_weekly.js';
 import { applyStoredEnrichment, enrichInBackground, hideUntranslatedFreshPapers } from './_enrich.js';
-
-const UPSTREAM = 'https://aihot.virxact.com';
-const UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 aihot-fansai/0.1.0';
-
-const cache = new Map();
-const TTL_MS = 60_000;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -24,22 +21,12 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
-async function fetchAihot(upstreamUrl) {
-  const cached = cache.get(upstreamUrl);
-  if (cached && Date.now() - cached.ts < TTL_MS) return { status: 200, body: cached.body, hit: true };
-  const r = await fetch(upstreamUrl, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
-  const body = await r.text();
-  if (r.ok) cache.set(upstreamUrl, { ts: Date.now(), body });
-  return { status: r.status, body, hit: false };
-}
-
 export default async function handler(req, res) {
   for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v);
   if (req.method === 'OPTIONS') return res.status(204).end();
 
   const u = new URL(req.url, 'http://x');
   const subPath = u.pathname.replace(/^\/api\/?/, '');
-  const upstreamUrl = `${UPSTREAM}/api/public/${subPath}${u.search}`;
   const params = u.searchParams;
 
   const isItems = subPath === 'items';
@@ -49,6 +36,36 @@ export default async function handler(req, res) {
   const shouldMerge = isItems && !hasCursor && (!categoryParam || categoryParam === 'paper');
 
   try {
+    // 0.0) 当前热点：上游全网多信源同时报道的事件排行（v1 hot-topics，s-maxage 300s）
+    if (subPath === 'hot-topics') {
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      return res.status(200).send(JSON.stringify(await fetchHotTopics()));
+    }
+
+    // 0.05) 日报：/api/daily（最新）、/api/daily?date=YYYY-MM-DD（某期）、/api/dailies（往期索引）
+    if (subPath === 'daily') {
+      const date = params.get('date');
+      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        res.setHeader('content-type', 'application/json; charset=utf-8');
+        return res.status(400).send(JSON.stringify({ error: 'bad_date', detail: 'date 需为 YYYY-MM-DD' }));
+      }
+      const { report, error, status } = await fetchDaily(date);
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      if (!report) return res.status(status === 404 ? 404 : 502).send(JSON.stringify({ error: error || 'no_report' }));
+      return res.status(200).send(JSON.stringify(report));
+    }
+    if (subPath === 'dailies') {
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      return res.status(200).send(JSON.stringify(await fetchDailyArchive(parseInt(params.get('limit') || '30', 10))));
+    }
+
+    // 0.06) FansAI 周报（自建，非上游）：/api/weekly 最新，?week=YYYY-Www 指定期
+    if (subPath === 'weekly') {
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      if (!dbEnabled()) return res.status(200).send(JSON.stringify({ report: null, weeks: [] }));
+      return res.status(200).send(JSON.stringify(await readWeekly(params.get('week'))));
+    }
+
     // 0) 社媒声量：/api/social?topic=&platform=&sort=heat|rising&days=&take= 或 ?q=Suno
     //    今日热点（聚类）：/api/social?view=stories（注意：Vercel 对多段路径进不了 catch-all，用查询参数）
     if (subPath === 'social' || subPath === 'social/stories') {
@@ -138,17 +155,22 @@ export default async function handler(req, res) {
       return res.status(status).send(JSON.stringify(parsed));
     }
 
-    // 3) 其它路径（/api/daily、翻页 cursor 等）：原样透传，带 60s 缓存。
-    const aihot = await fetchAihot(upstreamUrl);
+    // 3) 其它路径：不再盲透传到上游。旧的 /api/public/* 12/31 停服，
+    //    盲透传只会在那天变成静默 404；这里直接给出可用端点清单。
     res.setHeader('content-type', 'application/json; charset=utf-8');
-    res.setHeader('x-aihot-cache', aihot.hit ? 'HIT' : 'MISS');
-    return res.status(aihot.status).send(aihot.body);
+    return res.status(404).send(
+      JSON.stringify({
+        error: 'not_found',
+        path: `/api/${subPath}`,
+        available: ['/api/items', '/api/hot-topics', '/api/daily', '/api/dailies', '/api/weekly', '/api/social'],
+      })
+    );
   } catch (err) {
     res.setHeader('content-type', 'application/json; charset=utf-8');
     return res.status(502).send(
       JSON.stringify({
         error: 'upstream_failed',
-        url: upstreamUrl,
+        path: `/api/${subPath}`,
         detail: String(err),
         cause: err?.cause ? String(err.cause) : null,
       })

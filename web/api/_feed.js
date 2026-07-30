@@ -1,25 +1,13 @@
-// 共享取数层：aihot 公开 API + HuggingFace Papers + arXiv RSS 合并、排序。
+// 共享取数层：aihot 公开 API v1 + HuggingFace Papers + arXiv RSS 合并、排序。
 // 翻译/理由/亮点/配图等富化不在这里做 —— 见 _enrich.js（请求路径查库应用，cron 补齐）。
 // 被 api/[...path].js（线上）、api/cron/ingest.js（定时囤货）、proxy/server.js（本地）复用。
+// 上游调用与字段适配统一在 _upstream.js（v1 客户端，带 ETag 条件请求）。
 import { fetchHFPapers, filterHF } from './_hf.js';
 import { fetchArxiv, filterArxiv } from './_arxiv.js';
-
-const UPSTREAM = 'https://aihot.virxact.com';
-const UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 aihot-fansai/0.1.0';
+import { fetchItems } from './_upstream.js';
 
 export async function fetchAihotItems(params) {
-  const r = await fetch(`${UPSTREAM}/api/public/items?${params.toString()}`, {
-    headers: { 'User-Agent': UA, Accept: 'application/json' },
-  });
-  const body = await r.text();
-  let parsed;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    parsed = { count: 0, items: [], hasNext: false };
-  }
-  return { status: r.status, parsed };
+  return fetchItems(params);
 }
 
 // params: URLSearchParams（保留 mode/since/category/take/q 原样透传给上游）

@@ -1,10 +1,17 @@
 // Vercel Cron 定时囤货：拉一遍当前全量动态写入 Neon，并补齐富化数据
 // （中文翻译 MiniMax / 推荐理由 / 亮点 / 配图）。
 // 由 vercel.json 的 crons 触发；也可手动访问 /api/cron/ingest 立即跑一次。
+//
+// 周报搭车在这里：Hobby 版只有 2 个每日 cron 槽（已被 ingest 09:00 + social 08:30 占满），
+// 所以周一这班顺手生成上一个完整 ISO 周的周报，不占新槽。
+//   /api/cron/ingest?weekly=1      任意一天补生成（已存在则跳过）
+//   /api/cron/ingest?weekly=force  重算覆盖本期
+//   /api/cron/ingest?weekly=only   只跑周报，不囤货
 import { buildMergedItems } from '../_feed.js';
 import { dbEnabled, dbVar, getBackfillItems } from '../_db.js';
 import { applyStoredEnrichment, enrichMissingAndPersist } from '../_enrich.js';
 import { hasMinimaxKey } from '../_minimax.js';
+import { buildWeekly } from '../_weekly.js';
 
 export const config = { maxDuration: 300 };
 
@@ -19,7 +26,15 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: false, reason: 'DATABASE_URL 未配置，跳过囤货' });
   }
 
+  const u = new URL(req.url, 'http://x');
+  const weeklyParam = u.searchParams.get('weekly');
+
   try {
+    // 只跑周报（手动补期用）
+    if (weeklyParam === 'only') {
+      return res.status(200).json({ ok: true, weekly: await buildWeekly({ force: false }) });
+    }
+
     // mode=all 抓全量（不只精选），take=100 接近公开 API 的全部当前窗口。
     const params = new URLSearchParams({ mode: 'all', take: '100' });
     const { items } = await buildMergedItems(params);
@@ -43,6 +58,17 @@ export default async function handler(req, res) {
       backfill = { error: String(e?.message || e) };
     }
 
+    // 周报：周一（北京时间）自动跑；也可用 ?weekly=1 / force 手动触发
+    let weekly = null;
+    const isMondayBJ = new Date(Date.now() + 8 * 3600_000).getUTCDay() === 1;
+    if (weeklyParam || isMondayBJ) {
+      try {
+        weekly = await buildWeekly({ force: weeklyParam === 'force' });
+      } catch (e) {
+        weekly = { ok: false, error: String(e?.message || e) };
+      }
+    }
+
     return res.status(200).json({
       ok: true,
       dbVar: dbVar(),
@@ -50,6 +76,7 @@ export default async function handler(req, res) {
       fetched: items.length,
       ...stats,
       backfill,
+      weekly,
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: String(err) });

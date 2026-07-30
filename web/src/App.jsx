@@ -6,6 +6,7 @@ const MODES = [
   { key: 'selected', label: '精选情报', en: 'SELECTED', subtitle: 'AI 自动挑选的高价值内容' },
   { key: 'all', label: '全部动态', en: 'ALL FEED', subtitle: '过去 7 天所有更新' },
   { key: 'daily', label: 'AI 日报', en: 'DAILY', subtitle: '按分类组织的每日速览' },
+  { key: 'weekly', label: 'FansAI 周报', en: 'WEEKLY', subtitle: '六个重点方向的一周收敛与判断' },
 ];
 
 const CATEGORIES = [
@@ -373,9 +374,99 @@ function DateDivider({ k, count, collapsed, onToggle }) {
   );
 }
 
+// ============ 当前热点（上游全网多信源） ============
+
+// 与「同一事件折叠」不是一回事：折叠只在我们自己抓到的条目里合并；
+// 这里是上游 300+ 信源的多源热度排行，看的是外面正在热什么。
+function HotTopics() {
+  const [topics, setTopics] = useState(null);
+  const [open, setOpen] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/hot-topics')
+      .then((r) => r.json())
+      .then((d) => !cancelled && setTopics(d.topics || []))
+      .catch(() => !cancelled && setTopics([]));
+    return () => { cancelled = true; };
+  }, []);
+
+  if (!topics || topics.length === 0) return null;
+  return (
+    <section className="mb-8 rounded-xl border border-[var(--color-line)] bg-[var(--color-card)] overflow-hidden anim-rise">
+      <div className="flex items-center gap-3 px-5 pt-4 pb-3">
+        <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
+        <h2 className="text-[15px] masthead font-bold">当前热点</h2>
+        <span className="tape text-[var(--color-mute-2)]">全网多信源同时报道 · AI HOT</span>
+      </div>
+      <ul>
+        {topics.map((t, i) => {
+          const isOpen = open === i;
+          return (
+            <li key={t.id} className="border-t border-[var(--color-line-2)]">
+              <div className="flex items-baseline gap-3 px-5 py-2.5">
+                <span className={`font-mono text-[13px] w-4 flex-none ${i < 3 ? 'text-[var(--color-signal)]' : 'text-[var(--color-mute-2)]'}`}>
+                  {i + 1}
+                </span>
+                <a
+                  href={t.permalink || t.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 min-w-0 text-[14px] leading-snug text-[var(--color-ink)] hover:text-[var(--color-accent)] transition-colors"
+                >
+                  {t.title}
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setOpen(isOpen ? null : i)}
+                  className="flex-none tape text-[var(--color-mute-2)] hover:text-[var(--color-accent)] transition-colors inline-flex items-center gap-1"
+                  title="查看信源"
+                >
+                  {t.sourceCount} 个信源
+                  <Icon d={I.chev} className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                </button>
+              </div>
+              {isOpen && (
+                <div className="px-5 pb-3 pl-12 flex flex-wrap gap-x-3 gap-y-1">
+                  {t.sourceNames.map((n) => (
+                    <span key={n} className="text-[11.5px] text-[var(--color-mute)]">{n}</span>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 // ============ 日报视图 ============
 
 function DailyView({ data, onOpen }) {
+  const [archive, setArchive] = useState(null);
+  const [date, setDate] = useState(null); // null = 最新那期
+  const [pastReport, setPastReport] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/dailies?limit=14')
+      .then((r) => r.json())
+      .then((d) => !cancelled && setArchive(d.entries || []))
+      .catch(() => !cancelled && setArchive([]));
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!date) { setPastReport(null); return; }
+    let cancelled = false;
+    setPastReport('loading');
+    fetch(`/api/daily?date=${date}`)
+      .then((r) => r.json())
+      .then((d) => !cancelled && setPastReport(d?.sections ? d : null))
+      .catch(() => !cancelled && setPastReport(null));
+    return () => { cancelled = true; };
+  }, [date]);
+
   const labelMap = {
     '模型发布/更新': 'ai-models',
     '产品发布/更新': 'ai-products',
@@ -383,9 +474,45 @@ function DailyView({ data, onOpen }) {
     '论文研究': 'paper',
     '技巧与观点': 'tip',
   };
+
+  const shown = date ? pastReport : data;
+  const archiveBar = archive && archive.length > 1 && (
+    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1 mb-7">
+      <span className="tape text-[var(--color-mute-2)] flex-none mr-1.5">往期</span>
+      {archive.slice(0, 14).map((e, i) => {
+        const active = date ? date === e.date : i === 0;
+        return (
+          <button
+            key={e.date}
+            onClick={() => setDate(i === 0 ? null : e.date)}
+            title={e.leadTitle || e.date}
+            className={`flex-none px-2.5 py-1 rounded-md text-[12px] font-mono transition-colors ${
+              active ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-mute)] hover:text-[var(--color-ink-2)]'
+            }`}
+          >
+            {i === 0 ? '最新' : e.date.slice(5).replace('-', '.')}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (shown === 'loading' || !shown) {
+    return (
+      <>
+        {archiveBar}
+        {shown === 'loading' ? <Loading text="加载日报" /> : <Empty>这一期日报暂不可用</Empty>}
+      </>
+    );
+  }
+
   return (
     <div className="space-y-10">
-      {data.sections.map((s, i) => (
+      {archiveBar}
+      {date && (
+        <div className="-mb-4 tape text-[var(--color-mute-2)]">{shown.date} 那期</div>
+      )}
+      {shown.sections.map((s, i) => (
         <section key={i} className="anim-rise" style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}>
           <div className="flex items-center gap-3 mb-4">
             <CatTag category={labelMap[s.label] || 'tip'} />
@@ -410,6 +537,142 @@ function DailyView({ data, onOpen }) {
           </div>
         </section>
       ))}
+    </div>
+  );
+}
+
+// ============ FansAI 周报（自建，不是上游那份通用周报） ============
+
+function WeeklyView({ data }) {
+  const [week, setWeek] = useState(null);
+  const [override, setOverride] = useState(null);
+  const weeks = data?.weeks || [];
+
+  useEffect(() => {
+    if (!week) { setOverride(null); return; }
+    let cancelled = false;
+    setOverride('loading');
+    fetch(`/api/weekly?week=${week}`)
+      .then((r) => r.json())
+      .then((d) => !cancelled && setOverride(d?.report || null))
+      .catch(() => !cancelled && setOverride(null));
+    return () => { cancelled = true; };
+  }, [week]);
+
+  const r = week ? override : data?.report;
+
+  if (!data?.report && !week) {
+    return (
+      <Empty>
+        本期周报还没生成 —— 每周一随资讯任务自动出；也可手动访问 <span className="font-mono">/api/cron/ingest?weekly=1</span> 立即生成
+      </Empty>
+    );
+  }
+  if (r === 'loading') return <Loading text="加载周报" />;
+  if (!r) return <Empty>这一期周报不可用</Empty>;
+
+  return (
+    <div className="max-w-[1080px] anim-rise">
+      {weeks.length > 1 && (
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1 mb-6">
+          <span className="tape text-[var(--color-mute-2)] flex-none mr-1.5">往期</span>
+          {weeks.map((w, i) => {
+            const active = week ? week === w.week : i === 0;
+            return (
+              <button
+                key={w.week}
+                onClick={() => setWeek(i === 0 ? null : w.week)}
+                className={`flex-none px-2.5 py-1 rounded-md text-[12px] font-mono transition-colors ${
+                  active ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-mute)] hover:text-[var(--color-ink-2)]'
+                }`}
+              >
+                {w.week}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex items-baseline gap-3 mb-4">
+        <span className="tape text-[var(--color-accent)]">{r.week}</span>
+        <span className="tape text-[var(--color-mute-2)]">{r.label} · 库内 {r.itemCount} 条</span>
+      </div>
+
+      {r.lead && (
+        <div className="rounded-xl bg-[var(--color-accent-soft)] border border-[rgba(141,156,255,0.16)] px-5 py-4 mb-6">
+          <div className="tape text-[var(--color-accent)] mb-2">本周脉络</div>
+          <p className="text-[15px] leading-[1.85] text-[var(--color-ink)]">{r.lead}</p>
+        </div>
+      )}
+
+      <div className="space-y-7">
+        {r.sections.map((s) => (
+          <section key={s.topicKey} className="border-t border-[var(--color-line-2)] pt-5">
+            <div className="flex items-baseline gap-3 mb-2.5">
+              <h2 className="text-[16px] masthead font-bold text-[var(--color-ink)]">{s.topic}</h2>
+              <span className="tape text-[var(--color-mute-2)]">{s.count} 条</span>
+            </div>
+            <p className="text-[14.5px] leading-relaxed text-[var(--color-ink-2)] mb-3">{s.headline}</p>
+            {s.points?.length > 0 && (
+              <ul className="space-y-1.5 mb-3">
+                {s.points.map((p, i) => (
+                  <li key={i} className="flex items-start gap-2 text-[13.5px] leading-relaxed text-[var(--color-mute)]">
+                    <Icon d={I.spark} className="w-3 h-3 mt-1.5 flex-none text-[var(--color-signal)]" strokeWidth={1.6} />
+                    {p}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {s.watch && (
+              <div className="pl-3 border-l-2 border-[var(--color-accent-deep)] text-[13px] leading-relaxed text-[var(--color-ink-2)] mb-3">
+                <span className="tape text-[var(--color-accent)] mr-2">下周盯</span>
+                {s.watch}
+              </div>
+            )}
+            {s.topPost && (
+              <a
+                href={s.topPost.url}
+                target="_blank"
+                rel="noreferrer"
+                className="block rounded-lg border border-[var(--color-line-2)] px-3.5 py-2.5 mb-3 hover:border-[var(--color-line)] transition-colors"
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <PlatformBadge platform={s.topPost.platform} />
+                  <span className="text-[12px] text-[var(--color-mute-2)]">{s.topPost.author} · {fmtNum(s.topPost.likes)} 赞</span>
+                </div>
+                <div className="text-[12.5px] leading-relaxed text-[var(--color-mute)] clamp-2">{s.topPost.text}</div>
+              </a>
+            )}
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {s.items.map((it) => (
+                <a
+                  key={it.url}
+                  href={it.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[12.5px] text-[var(--color-mute-2)] hover:text-[var(--color-accent)] transition-colors truncate max-w-full"
+                >
+                  · {it.title}
+                </a>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      {r.signals?.length > 0 && (
+        <section className="mt-8 rounded-xl border border-[var(--color-line)] bg-[var(--color-card)] px-5 py-4">
+          <div className="tape text-[var(--color-signal)] mb-2.5">跨方向信号</div>
+          <div className="space-y-1.5">
+            {r.signals.map((s, i) => (
+              <div key={i} className="flex items-start gap-2 text-[13.5px] leading-relaxed text-[var(--color-ink-2)]">
+                <Icon d={I.trend} className="w-3.5 h-3.5 mt-1 flex-none text-[var(--color-signal)]" />
+                {s}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -1010,6 +1273,7 @@ export default function App() {
   const url = useMemo(() => {
     if (nav.view === 'social') return null;
     if (nav.view === 'mode' && nav.mode === 'daily') return '/api/daily';
+    if (nav.view === 'mode' && nav.mode === 'weekly') return '/api/weekly';
     // 专题：只传 key，关键词口径由后端 _topics.js 决定（前后端不再各存一份词表）
     const q = !activeTopic && submittedQuery.length >= 2 ? submittedQuery : '';
     const params = new URLSearchParams({
@@ -1155,11 +1419,14 @@ export default function App() {
               {/* 专题页：社媒声量条 */}
               {activeTopic && <SocialStrip topicKey={activeTopic.key} />}
 
+              {/* 当前热点：只在两个通用信息流上出现（专题页有自己的声量条） */}
+              {nav.view === 'mode' && (nav.mode === 'selected' || nav.mode === 'all') && <HotTopics />}
+
               {/* 社媒热榜视图 */}
               {nav.view === 'social' && <SocialBoard />}
 
               {/* 过滤栏（普通浏览模式） */}
-              {nav.view === 'mode' && nav.mode !== 'daily' && (
+              {nav.view === 'mode' && nav.mode !== 'daily' && nav.mode !== 'weekly' && (
                 <div className="mb-6 flex flex-wrap items-center gap-2 anim-rise" style={{ animationDelay: '80ms' }}>
                   <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1">
                     {CATEGORIES.map((c) => (
@@ -1217,6 +1484,10 @@ export default function App() {
 
               {!loading && !error && data && Array.isArray(data.sections) && (
                 <DailyView data={data} onOpen={openItem} />
+              )}
+
+              {!loading && !error && nav.view === 'mode' && nav.mode === 'weekly' && data && (
+                <WeeklyView data={data} />
               )}
 
               {!loading && !error && data && Array.isArray(data.items) && (

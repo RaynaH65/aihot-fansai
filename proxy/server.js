@@ -27,18 +27,13 @@ const { buildMergedItems } = await import('../web/api/_feed.js');
 const { dbEnabled, searchItems, searchTopicItems, querySocialPosts, socialStatus } = await import('../web/api/_db.js');
 const { topicByKey, topicUpstreamQuery } = await import('../web/api/_topics.js');
 const { clusterItems } = await import('../web/api/_cluster.js');
+const { fetchHotTopics, fetchDaily, fetchDailyArchive } = await import('../web/api/_upstream.js');
+const { readWeekly, buildWeekly } = await import('../web/api/_weekly.js');
 const { applyStoredEnrichment, enrichInBackground, enrichMissingAndPersist, hideUntranslatedFreshPapers } =
   await import('../web/api/_enrich.js');
 const { runSocialScrape, hasApifyToken } = await import('../web/api/_social.js');
 
 const PORT = process.env.PORT || 8787;
-const UPSTREAM = 'https://aihot.virxact.com';
-const UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 aihot-fansai/0.1.0';
-
-const cache = new Map();
-const TTL_MS = 60_000;
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -54,15 +49,6 @@ function sendJson(res, status, obj, extra = {}) {
   res.end(typeof obj === 'string' ? obj : JSON.stringify(obj));
 }
 
-async function fetchAihot(upstreamUrl) {
-  const cached = cache.get(upstreamUrl);
-  if (cached && Date.now() - cached.ts < TTL_MS) return { status: 200, body: cached.body, hit: true };
-  const r = await fetch(upstreamUrl, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
-  const body = await r.text();
-  if (r.ok) cache.set(upstreamUrl, { ts: Date.now(), body });
-  return { status: r.status, body, hit: false };
-}
-
 http
   .createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
@@ -76,7 +62,6 @@ http
 
     const u = new URL(req.url, 'http://x');
     const subPath = u.pathname.replace(/^\/api\/?/, '');
-    const upstreamUrl = `${UPSTREAM}/api/public/${subPath}${u.search}`;
     const params = u.searchParams;
 
     const isItems = subPath === 'items';
@@ -86,6 +71,27 @@ http
     const shouldMerge = isItems && !hasCursor && (!categoryParam || categoryParam === 'paper');
 
     try {
+      // 0.0) 当前热点（上游 v1 hot-topics）/ 日报 / 往期 / FansAI 周报
+      if (subPath === 'hot-topics') return sendJson(res, 200, await fetchHotTopics());
+      if (subPath === 'daily') {
+        const date = params.get('date');
+        if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return sendJson(res, 400, { error: 'bad_date' });
+        const { report, error, status } = await fetchDaily(date);
+        if (!report) return sendJson(res, status === 404 ? 404 : 502, { error: error || 'no_report' });
+        return sendJson(res, 200, report);
+      }
+      if (subPath === 'dailies') {
+        return sendJson(res, 200, await fetchDailyArchive(parseInt(params.get('limit') || '30', 10)));
+      }
+      if (subPath === 'weekly') {
+        if (!dbEnabled()) return sendJson(res, 200, { report: null, weeks: [] });
+        return sendJson(res, 200, await readWeekly(params.get('week')));
+      }
+      if (subPath === 'cron/weekly') {
+        if (!dbEnabled()) return sendJson(res, 200, { ok: false, reason: 'DATABASE_URL 未配置' });
+        return sendJson(res, 200, await buildWeekly({ force: params.get('force') === '1' }));
+      }
+
       // 0.a) 今日热点（聚类）
       if (subPath === 'social/stories' || (subPath === 'social' && params.get('view') === 'stories')) {
         if (!dbEnabled()) return sendJson(res, 200, { stories: [], updatedAt: null });
@@ -187,10 +193,10 @@ http
         });
       }
 
-      // 3) 其它路径原样透传
-      const aihot = await fetchAihot(upstreamUrl);
-      return sendJson(res, aihot.status, aihot.body, {
-        'x-aihot-cache': aihot.hit ? 'HIT' : 'MISS',
+      // 3) 其它路径：不再盲透传（旧 /api/public/* 12/31 停服）
+      return sendJson(res, 404, {
+        error: 'not_found', path: `/api/${subPath}`,
+        available: ['/api/items', '/api/hot-topics', '/api/daily', '/api/dailies', '/api/weekly', '/api/social'],
       });
     } catch (err) {
       return sendJson(res, 502, { error: 'upstream_failed', detail: String(err) });

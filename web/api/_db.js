@@ -83,6 +83,12 @@ async function ensureSchema() {
     data       jsonb,
     updated_at timestamptz default now()
   )`;
+  // FansAI 周报（一期一行，key 形如 2026-W31）
+  await sql`create table if not exists weekly_reports (
+    week       text primary key,
+    data       jsonb,
+    updated_at timestamptz default now()
+  )`;
   schemaReady = true;
 }
 
@@ -229,6 +235,68 @@ export async function searchTopicItems(topic, take = 120) {
         limit ${take}
       `;
   return rows.map(rowToItem);
+}
+
+// 某个专题在指定时间段内的条目（周报用）。词表口径与 searchTopicItems 一致。
+export async function searchTopicItemsInRange(topic, start, end, take = 60) {
+  if (!sql || !topic) return [];
+  await ensureSchema();
+  const regex = buildTermRegex(topic.terms);
+  if (!regex) return [];
+  const rows = topic.paperFocus
+    ? await sql`
+        select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
+               published_at, score, selected, reason, highlights, image
+        from items
+        where published_at >= ${start} and published_at < ${end}
+          and (title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
+               or (category = 'paper' and (title ~* ${PAPER_INTEREST_PG} or summary ~* ${PAPER_INTEREST_PG}
+                                           or title_zh ~* ${PAPER_INTEREST_PG} or summary_zh ~* ${PAPER_INTEREST_PG})))
+        order by published_at desc limit ${take}
+      `
+    : await sql`
+        select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
+               published_at, score, selected, reason, highlights, image
+        from items
+        where published_at >= ${start} and published_at < ${end}
+          and (title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex})
+        order by published_at desc limit ${take}
+      `;
+  return rows.map(rowToItem);
+}
+
+// ---------- FansAI 周报 ----------
+
+export async function saveWeekly(week, data) {
+  if (!sql) return false;
+  await ensureSchema();
+  await sql`
+    insert into weekly_reports (week, data, updated_at) values (${week}, ${JSON.stringify(data)}, now())
+    on conflict (week) do update set data = excluded.data, updated_at = now()
+  `;
+  return true;
+}
+
+export async function getWeekly(week) {
+  if (!sql || !week) return null;
+  await ensureSchema();
+  const [row] = await sql`select data from weekly_reports where week = ${week}`;
+  return row?.data || null;
+}
+
+// 往期列表（新→旧），只回 key 与标签，供前端切换
+export async function listWeeks(limit = 20) {
+  if (!sql) return [];
+  await ensureSchema();
+  const rows = await sql`
+    select week, data->>'label' as label, updated_at
+    from weekly_reports order by week desc limit ${limit}
+  `;
+  return rows.map((r) => ({
+    week: r.week,
+    label: r.label || r.week,
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
+  }));
 }
 
 // 挑一批还缺富化数据的历史条目（翻译/理由/亮点/配图任一缺失），给 cron 回填用。
