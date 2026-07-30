@@ -126,7 +126,15 @@ const I = {
   sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z|M12 2v2|M12 20v2|M4.9 4.9l1.4 1.4|M17.7 17.7l1.4 1.4|M2 12h2|M20 12h2|M4.9 19.1l1.4-1.4|M17.7 6.3l1.4-1.4',
   moon: 'M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z',
   auto: 'M4 5h16v11H4z|M9 20h6|M12 16v4',
+  copies: 'M8 3h13v13|M3 8h13v13H3z',
 };
+
+// 来源归一到「出处」：X：Testing Catalog (@x) → X；The Decoder：AI News（RSS）→ The Decoder
+const shortSource = (s) =>
+  String(s || '')
+    .split(/[：:]/)[0]
+    .replace(/（.*$/, '')
+    .trim();
 
 // ---- 主题（auto=跟随系统 / light / dark）----
 function useTheme() {
@@ -229,6 +237,40 @@ function Highlights({ items, className = '' }) {
   );
 }
 
+// 同一事件的其他来源报道（后端 _cluster.js 归的组）——默认折叠，点开看全部
+function DupeLine({ dupes, className = '' }) {
+  const [open, setOpen] = useState(false);
+  const names = dupes.map((d) => shortSource(d.source));
+  const label = names.length > 3 ? `${names.slice(0, 3).join(' · ')} 等` : names.join(' · ');
+  return (
+    <div className={className} onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1.5 tape text-[var(--color-mute-2)] hover:text-[var(--color-accent)] transition-colors text-left"
+      >
+        <Icon d={I.copies} className="w-3 h-3 flex-none" strokeWidth={1.6} />
+        <span>同一事件另有 {dupes.length} 条 · {label}</span>
+        <Icon d={I.chev} className={`w-3 h-3 flex-none transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div className="mt-2 pl-3 border-l border-[var(--color-line)] space-y-2">
+          {dupes.map((d) => (
+            <a key={d.url} href={d.url} target="_blank" rel="noreferrer" className="block group/dupe">
+              <div className="text-[12.5px] leading-snug text-[var(--color-ink-2)] group-hover/dupe:text-[var(--color-accent)] transition-colors">
+                {d.title}
+              </div>
+              <div className="tape text-[var(--color-mute-2)] mt-0.5">
+                {shortSource(d.source)} · {dateGroupKey(d.publishedAt).slice(5).replace('-', '.')} {timeLabel(d.publishedAt)}
+              </div>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Loading({ text = '加载情报流' }) {
   return (
     <div className="py-20 text-center">
@@ -284,6 +326,7 @@ function NewsCard({ item, onOpen, dense = false }) {
               {item.reason}
             </div>
           )}
+          {item.dupes?.length > 0 && <DupeLine dupes={item.dupes} className="mt-3" />}
         </div>
         {/* 桌面端：右侧缩略图 */}
         {item.image && (
@@ -793,6 +836,24 @@ function DetailView({ item, onBack }) {
       >
         阅读原文 <Icon d={I.ext} className="w-4 h-4" />
       </a>
+
+      {item.dupes?.length > 0 && (
+        <section className="mt-8 rounded-xl border border-[var(--color-line)] px-5 py-4">
+          <div className="tape text-[var(--color-mute)] mb-3">同一事件的其他来源</div>
+          <div className="space-y-3">
+            {item.dupes.map((d) => (
+              <a key={d.url} href={d.url} target="_blank" rel="noreferrer" className="block group/dupe">
+                <div className="text-[14px] leading-snug text-[var(--color-ink-2)] group-hover/dupe:text-[var(--color-accent)] transition-colors">
+                  {d.title}
+                </div>
+                <div className="tape text-[var(--color-mute-2)] mt-1">
+                  {shortSource(d.source)} · {dateGroupKey(d.publishedAt).slice(5).replace('-', '.')} {timeLabel(d.publishedAt)}
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       {related && related.length > 0 && (
         <section className="mt-10">

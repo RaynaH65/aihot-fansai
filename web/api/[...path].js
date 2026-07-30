@@ -7,6 +7,7 @@
 import { buildMergedItems } from './_feed.js';
 import { dbEnabled, searchItems, searchTopicItems, querySocialPosts, socialStatus } from './_db.js';
 import { topicByKey, topicUpstreamQuery } from './_topics.js';
+import { clusterItems } from './_cluster.js';
 import { readStories } from './_stories.js';
 import { applyStoredEnrichment, enrichInBackground, hideUntranslatedFreshPapers } from './_enrich.js';
 
@@ -78,7 +79,7 @@ export default async function handler(req, res) {
       if (dbEnabled()) {
         try {
           // 同样套「翻译好才上架」：内容模型专题几乎全是论文，别在信息流里露出英文标题
-          const rows = hideUntranslatedFreshPapers(await searchTopicItems(topic, take));
+          const rows = clusterItems(hideUntranslatedFreshPapers(await searchTopicItems(topic, take)));
           if (rows.length > 0) {
             res.setHeader('content-type', 'application/json; charset=utf-8');
             res.setHeader('x-source', 'neon-topic');
@@ -102,7 +103,7 @@ export default async function handler(req, res) {
     // 1) 搜索：配了数据库就查自有历史库（可跨 30 天+），命中即返回。
     if (isItems && q.length >= 2 && dbEnabled()) {
       const take = parseInt(params.get('take') || '100', 10);
-      const rows = await searchItems(q, take);
+      const rows = clusterItems(await searchItems(q, take));
       if (rows.length > 0) {
         res.setHeader('content-type', 'application/json; charset=utf-8');
         res.setHeader('x-source', 'neon-history');
@@ -126,7 +127,8 @@ export default async function handler(req, res) {
         enrichInBackground(rawItems, enrichMap);
       }
 
-      items = hideUntranslatedFreshPapers(items);
+      // 同一事件的多家报道折叠成一张主卡（见 _cluster.js）
+      items = clusterItems(hideUntranslatedFreshPapers(items));
       parsed.items = items;
       parsed.count = items.length;
 

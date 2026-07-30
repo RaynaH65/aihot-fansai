@@ -26,6 +26,7 @@ try {
 const { buildMergedItems } = await import('../web/api/_feed.js');
 const { dbEnabled, searchItems, searchTopicItems, querySocialPosts, socialStatus } = await import('../web/api/_db.js');
 const { topicByKey, topicUpstreamQuery } = await import('../web/api/_topics.js');
+const { clusterItems } = await import('../web/api/_cluster.js');
 const { applyStoredEnrichment, enrichInBackground, enrichMissingAndPersist, hideUntranslatedFreshPapers } =
   await import('../web/api/_enrich.js');
 const { runSocialScrape, hasApifyToken } = await import('../web/api/_social.js');
@@ -144,7 +145,7 @@ http
       if (topic) {
         const take = Math.min(parseInt(params.get('take') || '120', 10) || 120, 200);
         if (dbEnabled()) {
-          const rows = hideUntranslatedFreshPapers(await searchTopicItems(topic, take));
+          const rows = clusterItems(hideUntranslatedFreshPapers(await searchTopicItems(topic, take)));
           if (rows.length > 0) {
             return sendJson(res, 200, { count: rows.length, items: rows, hasNext: false }, { 'x-source': 'neon-topic' });
           }
@@ -157,7 +158,7 @@ http
       // 1) 搜索：查自有历史库
       if (isItems && q.length >= 2 && dbEnabled()) {
         const take = parseInt(params.get('take') || '100', 10);
-        const rows = await searchItems(q, take);
+        const rows = clusterItems(await searchItems(q, take));
         if (rows.length > 0) {
           return sendJson(
             res,
@@ -177,7 +178,7 @@ http
           items = enriched;
           enrichInBackground(rawItems, enrichMap);
         }
-        items = hideUntranslatedFreshPapers(items);
+        items = clusterItems(hideUntranslatedFreshPapers(items));
         parsed.items = items;
         parsed.count = items.length;
         return sendJson(res, status, parsed, {
