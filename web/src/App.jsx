@@ -255,7 +255,7 @@ function useTheme() {
       setResolved(r);
       document.documentElement.dataset.theme = r;
       const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', r === 'light' ? '#f3f4f8' : '#0b0c10');
+      if (meta) meta.setAttribute('content', r === 'light' ? '#edf2fc' : '#121724');
     };
     apply();
     mq.addEventListener('change', apply);
@@ -402,7 +402,7 @@ function NewsCard({ item, onOpen, dense = false }) {
   return (
     <article
       onClick={() => onOpen(item)}
-      className="card-hover group cursor-pointer bg-[var(--color-card)] border border-[var(--color-line)] rounded-lg overflow-hidden"
+      className="card-hover group cursor-pointer bg-[var(--color-card)] border border-[var(--color-line-2)] rounded-lg overflow-hidden"
     >
       {/* 移动端：图在上方通栏 */}
       {item.image && (
@@ -473,7 +473,7 @@ function DateDivider({ k, count, collapsed, onToggle }) {
       className="w-full flex items-center gap-3 mb-3 mt-1 sm:pl-[68px] py-1.5 select-none cursor-pointer group"
     >
       <Icon d={I.chev} className={`w-3.5 h-3.5 flex-none text-[var(--color-mute-2)] transition-transform ${collapsed ? '-rotate-90' : ''}`} />
-      <span className="text-[15px] masthead text-[var(--color-ink)]">{dateLabel(k)}</span>
+      <span className="text-[15px] subhead text-[var(--color-ink)]">{dateLabel(k)}</span>
       <span className="tape text-[var(--color-mute-2)]">{k.replaceAll('-', '.')}</span>
       <span className="flex-1 h-px bg-[var(--color-line-2)] group-hover:bg-[var(--color-line)] transition-colors" />
       <span className="tape text-[var(--color-mute-2)]">{count} 条</span>
@@ -502,7 +502,7 @@ function HotTopics() {
     // 整块反色：深色主题下是亮块、浅色主题下是黑块。信息流一路平铺时靠它切一刀
     <section className="panel-invert mb-8 rounded-lg overflow-hidden anim-rise">
       <div className="flex items-baseline gap-3 px-5 sm:px-6 pt-5 pb-4">
-        <h2 className="masthead text-[19px] leading-none">当前热点</h2>
+        <h2 className="subhead text-[19px] leading-none">当前热点</h2>
         <span className="tape">全网多信源同时报道 · AI HOT</span>
       </div>
       <ul>
@@ -511,7 +511,10 @@ function HotTopics() {
           return (
             <li key={t.id} style={{ borderColor: 'var(--invert-line)' }} className="border-t">
               <div className="flex items-baseline gap-4 px-5 sm:px-6 py-3">
-                <span className="figure text-[22px] leading-none w-7 flex-none tabular-nums" style={{ opacity: i < 3 ? 0.85 : 0.35 }}>
+                <span
+                  className="figure text-[22px] leading-none w-7 flex-none tabular-nums"
+                  style={{ color: 'var(--color-action)', opacity: i < 3 ? 1 : 0.5 }}
+                >
                   {String(i + 1).padStart(2, '0')}
                 </span>
                 <a
@@ -624,7 +627,7 @@ function DailyView({ data, onOpen }) {
         <section key={i} className="anim-rise" style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}>
           <div className="flex items-center gap-3 mb-4">
             <CatTag category={labelMap[s.label] || 'tip'} />
-            <h2 className="text-[17px] masthead text-[var(--color-ink)]">{s.label}</h2>
+            <h2 className="text-[17px] subhead text-[var(--color-ink)]">{s.label}</h2>
             <span className="flex-1 h-px bg-[var(--color-line-2)]" />
             <span className="tape text-[var(--color-mute-2)]">{s.items.length} 条</span>
           </div>
@@ -635,7 +638,7 @@ function DailyView({ data, onOpen }) {
                 href={it.sourceUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="card-hover block bg-[var(--color-card)] border border-[var(--color-line)] rounded-lg px-5 py-4"
+                className="card-hover block bg-[var(--color-card)] border border-[var(--color-line-2)] rounded-lg px-5 py-4"
               >
                 <div className="text-[14.5px] font-bold tracking-[-0.02em] text-[var(--color-ink)] mb-1">{it.title}</div>
                 <p className="text-[13px] text-[var(--color-mute)] leading-relaxed clamp-2 whitespace-pre-line">{it.summary}</p>
@@ -717,7 +720,7 @@ function WeeklyView({ data }) {
         {r.sections.map((s) => (
           <section key={s.topicKey} className="border-t border-[var(--color-line-2)] pt-5">
             <div className="flex items-baseline gap-3 mb-2.5">
-              <h2 className="text-[16px] masthead text-[var(--color-ink)]">{s.topic}</h2>
+              <h2 className="text-[16px] subhead text-[var(--color-ink)]">{s.topic}</h2>
               <span className="tape text-[var(--color-mute-2)]">{s.count} 条</span>
             </div>
             <p className="text-[14.5px] leading-relaxed text-[var(--color-ink-2)] mb-3">{s.headline}</p>
@@ -877,7 +880,7 @@ function SocialCard({ post, showTopic = false, rank = null }) {
       role="link"
       tabIndex={0}
       onKeyDown={(e) => e.key === 'Enter' && window.open(post.url, '_blank', 'noopener')}
-      className="card-hover cursor-pointer bg-[var(--color-card)] border border-[var(--color-line)] rounded-lg px-4 pt-4 pb-3 flex flex-col"
+      className="card-hover cursor-pointer bg-[var(--color-card)] border border-[var(--color-line-2)] rounded-lg px-4 pt-4 pb-3 flex flex-col"
     >
       {/* 头部：作者 + 角色标注 + 平台 + 上升 */}
       <div className="flex items-center gap-2.5 mb-3">
@@ -1026,7 +1029,7 @@ function SocialStrip({ topicKey }) {
     <section className="mb-8">
       <div className="flex items-center gap-3 mb-3.5">
         <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
-        <h2 className="text-[15px] masthead">社媒声量</h2>
+        <h2 className="text-[15px] subhead">社媒声量</h2>
         <span className="tape text-[var(--color-mute-2)]">多平台 · 近 7 天</span>
         <span className="flex-1" />
         <SortToggle sort={sort} onChange={setSort} />
@@ -1076,7 +1079,7 @@ function SocialBoard() {
     <div>
       <div className="flex items-center gap-3 mb-3.5">
         <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
-        <h2 className="text-[15px] masthead">全部帖子</h2>
+        <h2 className="text-[15px] subhead">全部帖子</h2>
         <span className="tape text-[var(--color-mute-2)]">近 7 天 · 按{sort === 'rising' ? '上升' : '热度'}排序</span>
         <span className="flex-1 h-px bg-[var(--color-line-2)]" />
       </div>
@@ -1209,7 +1212,7 @@ function DetailView({ item, onBack }) {
         href={item.url}
         target="_blank"
         rel="noreferrer"
-        className="inline-flex items-center gap-2 text-sm px-5 py-2.5 rounded-lg bg-[var(--color-accent-deep)] text-white hover:bg-[var(--color-accent)] hover:text-[#0b0c10] transition-colors font-medium"
+        className="btn-action inline-flex items-center gap-2 text-sm px-6 py-3 rounded-full font-semibold"
       >
         阅读原文 <Icon d={I.ext} className="w-4 h-4" />
       </a>
@@ -1236,7 +1239,7 @@ function DetailView({ item, onBack }) {
         <section className="mt-10">
           <div className="flex items-center gap-3 mb-3.5">
             <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
-            <h2 className="text-[15px] masthead">相关声量</h2>
+            <h2 className="text-[15px] subhead">相关声量</h2>
             <span className="tape text-[var(--color-mute-2)]">X 上关于「{socialQueryFor(item)}」的讨论</span>
           </div>
           <div className="space-y-3">

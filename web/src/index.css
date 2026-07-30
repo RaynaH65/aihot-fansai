@@ -1,94 +1,120 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@300;400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@700;900&family=IBM+Plex+Mono:wght@400;500&display=swap');
 @import "tailwindcss";
 
 /*
-  2026-07-30 改版：原来的「墨黑蓝 + 宋体报头 + 柔和圆角卡片」跟上游 aihot 观感太近。
-  参考 Evil Martians 新站的设计语言重做：
-    · 纯黑 / 纯白打底，只留一个电光蓝作强调（原来是靛蓝 + 琥珀两个都在抢戏）
-    · 极端字重对比：正文 400，标题 700 + 字距收到 -0.03em（原来标题只有 600 且是衬线）
-    · 硬边小圆角 4/8px（原来是 12px 圆角 + 浮起阴影，那是 SaaS 卡片的做法）
-    · 去掉全局极光与噪点，改成整块反色分区来制造层次
+  2026-07-30 配色改版（第二轮，按 Rena 给的预览稿）。三条规则：
+    ① 浅蓝灰底 + 白卡片承载大部分内容
+    ② 深色只用在需要停顿的板块（热点、榜单），做节奏而不是默认底色
+    ③ 绿色是唯一的行动色，蓝紫只做标注与链接，其余全部让位给内容
+  字体：大标题走思源宋体 Heavy，正文/按钮/数字全部无衬线（Outfit + 思源黑），
+  衬线只出现在「一屏一次」的位置上。
+  浅色是主态（:root 就是浅色），深色主题按同一套语义换算，不再是纯黑。
 */
 
 @theme {
-  /* 深色 = 默认。纯黑打底 + 电光蓝 + 火星橙 */
-  --color-bg: #000000;
-  --color-bg-2: #0a0a0b;
-  --color-card: #0d0d0f;
-  --color-card-2: #141416;
-  --color-ink: #ffffff;
-  --color-ink-2: #c8c9ce;
-  --color-mute: #8b8d96;
-  --color-mute-2: #5a5c66;
-  --color-line: rgba(255, 255, 255, 0.16);
-  --color-line-2: rgba(255, 255, 255, 0.08);
+  --color-bg: #edf2fc;              /* 页面底：淡蓝灰 */
+  --color-bg-2: #e3eaf9;
+  --color-card: #ffffff;            /* 卡片：白 */
+  --color-card-2: #f7f9ff;
+  --color-ink: #161c2b;             /* 正文墨色 */
+  --color-ink-2: #39415a;
+  --color-mute: #5b6479;
+  --color-mute-2: #949db4;
+  --color-line: #e2e8f5;
+  --color-line-2: #edf1fa;
 
-  --color-accent: #3491ff;          /* 电光蓝：唯一的强调色 */
-  --color-accent-deep: #1a6fe0;
-  --color-accent-soft: rgba(52, 145, 255, 0.14);
-  --color-signal: #ff5c39;          /* 火星橙：热度 / 上升 / 亮点，只在需要"烫"的地方 */
-  --color-signal-soft: rgba(255, 92, 57, 0.12);
-  --color-danger: #ff5c39;
+  /* 深色板块（不是主题，是"停顿用的块"，两个主题下都长这样） */
+  --color-panel: #2b3243;
+  --color-panel-deep: #1a2030;
 
-  /* 分类色 —— 收敛到低饱和，不跟强调色抢 */
-  --color-cat-model: #ffb057;
+  --color-accent: #4e6bf5;          /* 链接蓝：标注、链接、选中态 */
+  --color-accent-deep: #3b54d8;
+  --color-accent-soft: rgba(78, 107, 245, 0.1);
+  --color-periwinkle: #c9d6ff;      /* 标注底 */
+
+  --color-action: #22c06b;          /* 行动绿：唯一的行动色 */
+  --color-action-deep: #17a259;
+  --color-mint: #dcf5e8;
+
+  --color-signal: #e09a1f;          /* 热度 / 上升 / 亮点 */
+  --color-signal-soft: rgba(224, 154, 31, 0.12);
+  --color-danger: #d94a63;
+
+  --color-cat-model: #b3760f;
+  --color-cat-product: #17a259;
+  --color-cat-industry: #cf4a6b;
+  --color-cat-paper: #6b4fd8;
+  --color-cat-tip: #2372b8;
+
+  /* 圆角回到"柔和卡片"体系：bare rounded=12 / lg=18 / xl=28 */
+  --radius: 12px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 28px;
+  --radius-2xl: 36px;
+
+  --font-sans: "Outfit", "Noto Sans SC", -apple-system, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
+  --font-mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --scroll-thumb: rgba(22, 28, 43, 0.18);
+  --selection-bg: rgba(78, 107, 245, 0.2);
+  --hover-border: rgba(78, 107, 245, 0.45);
+  --card-shadow: 0 18px 44px -22px rgba(22, 28, 43, 0.3);
+  --card-shadow-hover: 0 22px 50px -22px rgba(22, 28, 43, 0.38);
+  /* 深色停顿块内部的文字层级 */
+  --panel-ink: #ffffff;
+  --panel-mute: #9aa4ba;
+  --panel-line: rgba(255, 255, 255, 0.1);
+  --panel-fill: rgba(255, 255, 255, 0.05);
+}
+
+/* ---- 深色主题：同一套语义，底色换成墨蓝而不是纯黑 ---- */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-bg: #12172480;
+  --color-bg: #121724;
+  --color-bg-2: #171d2d;
+  --color-card: #1c2333;
+  --color-card-2: #222a3c;
+  --color-ink: #f2f5fc;
+  --color-ink-2: #c3cadb;
+  --color-mute: #8f98ad;
+  --color-mute-2: #626b80;
+  --color-line: rgba(255, 255, 255, 0.12);
+  --color-line-2: rgba(255, 255, 255, 0.06);
+
+  --color-panel: #2b3243;
+  --color-panel-deep: #1a2030;
+
+  --color-accent: #8098ff;
+  --color-accent-deep: #4e6bf5;
+  --color-accent-soft: rgba(128, 152, 255, 0.14);
+  --color-periwinkle: #3d4a80;
+
+  --color-action: #2ad477;
+  --color-action-deep: #22c06b;
+  --color-mint: rgba(42, 212, 119, 0.14);
+
+  --color-signal: #f5b940;
+  --color-signal-soft: rgba(245, 185, 64, 0.14);
+  --color-danger: #ff7d9c;
+
+  --color-cat-model: #f5b940;
   --color-cat-product: #4ecf9a;
   --color-cat-industry: #ff7d9c;
   --color-cat-paper: #a98bff;
   --color-cat-tip: #56b6ff;
 
-  --font-sans: "Space Grotesk", -apple-system, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
-  --font-display: "Space Grotesk", -apple-system, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
-  --font-mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
-}
-
-:root {
-  color-scheme: dark;
   --scroll-thumb: rgba(255, 255, 255, 0.18);
-  --selection-bg: rgba(52, 145, 255, 0.4);
-  --hover-border: rgba(52, 145, 255, 0.55);
-  /* 反色分区：深色主题下反色 = 亮块 */
-  --invert-bg: #ffffff;
-  --invert-ink: #000000;
-  --invert-mute: #55575e;
-  --invert-line: rgba(0, 0, 0, 0.14);
-}
-
-/* ---- 浅色主题：纯白纸面 ---- */
-:root[data-theme='light'] {
-  color-scheme: light;
-  --color-bg: #ffffff;
-  --color-bg-2: #f6f6f7;
-  --color-card: #ffffff;
-  --color-card-2: #f6f6f7;
-  --color-ink: #000000;
-  --color-ink-2: #33353c;
-  --color-mute: #6e7079;
-  --color-mute-2: #9b9da6;
-  --color-line: rgba(0, 0, 0, 0.16);
-  --color-line-2: rgba(0, 0, 0, 0.08);
-
-  --color-accent: #1a6fe0;
-  --color-accent-deep: #0b57bd;
-  --color-accent-soft: rgba(26, 111, 224, 0.09);
-  --color-signal: #dd3f16;
-  --color-signal-soft: rgba(221, 63, 22, 0.09);
-  --color-danger: #dd3f16;
-
-  --color-cat-model: #a86413;
-  --color-cat-product: #10794d;
-  --color-cat-industry: #c33a5c;
-  --color-cat-paper: #6b3fd4;
-  --color-cat-tip: #1667a8;
-
-  --scroll-thumb: rgba(0, 0, 0, 0.2);
-  --selection-bg: rgba(26, 111, 224, 0.2);
-  --hover-border: rgba(26, 111, 224, 0.55);
-  /* 浅色主题下反色 = 黑块 */
-  --invert-bg: #000000;
-  --invert-ink: #ffffff;
-  --invert-mute: #9b9da6;
-  --invert-line: rgba(255, 255, 255, 0.16);
+  --selection-bg: rgba(128, 152, 255, 0.3);
+  --hover-border: rgba(128, 152, 255, 0.5);
+  --card-shadow: 0 18px 44px -26px rgba(0, 0, 0, 0.8);
+  --card-shadow-hover: 0 22px 50px -24px rgba(0, 0, 0, 0.9);
 }
 
 html, body, #root {
@@ -101,19 +127,19 @@ body { transition: background 0.2s ease, color 0.2s ease; }
 * { -webkit-font-smoothing: antialiased; }
 #root { position: relative; z-index: 1; }
 
-/* ---- 入场动效（比原来更快更短，减少"飘"感） ---- */
+/* ---- 入场动效 ---- */
 @keyframes rise {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: none; }
 }
-.anim-rise { animation: rise 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.anim-rise { animation: rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 @keyframes blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
 .cursor-blink { animation: blink 1.1s steps(1) infinite; }
 
 @keyframes pulse-dot {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(52, 145, 255, 0.5); }
-  50%      { box-shadow: 0 0 0 4px rgba(52, 145, 255, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(34, 192, 107, 0.5); }
+  50%      { box-shadow: 0 0 0 4px rgba(34, 192, 107, 0); }
 }
 .dot-live { animation: pulse-dot 2.4s ease-out infinite; }
 
@@ -130,38 +156,64 @@ body { transition: background 0.2s ease, color 0.2s ease; }
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 500;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 
-/* 标题：几何 grotesk + 重字重 + 收紧字距（原来是宋体衬线） */
+/* 大标题：思源宋体 Heavy —— 只给"一屏一次"的位置用 */
 .masthead {
   font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  font-weight: 900;
+  letter-spacing: 0.005em;
 }
-/* 超大号标题再多收一点，中文不吃负字距所以只对拉丁生效得明显 */
-.masthead-xl { letter-spacing: -0.04em; }
+.masthead-xl { letter-spacing: 0.005em; line-height: 1.22; }
 
-/* 巨号 mono 数字，当图形元素用 */
+/* 小节标题留在无衬线，重字重即可，避免衬线满屏 */
+.subhead { font-family: var(--font-sans); font-weight: 700; letter-spacing: -0.01em; }
+
+/* 数字（榜单排名、编号）：无衬线等宽数字，不用衬线 */
 .figure {
-  font-family: var(--font-mono);
-  font-weight: 300;
+  font-family: var(--font-sans);
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.04em;
+  letter-spacing: -0.02em;
 }
 
-/* 反色分区：在任何主题下都跟页面底色相反，用来切断"一路白到底"的平铺感 */
+/* 深色停顿块：热点、榜单这类需要"停一下"的板块 */
 .panel-invert {
-  background: var(--invert-bg);
-  color: var(--invert-ink);
-  border-color: var(--invert-line);
+  background: var(--color-panel-deep);
+  color: var(--panel-ink);
+  border-color: transparent;
 }
-.panel-invert .tape { color: var(--invert-mute); }
+.panel-invert .tape { color: var(--panel-mute); }
 
-/* 卡片 hover：不再浮起 + 投影，只换边框和底色 */
-.card-hover { transition: border-color 0.15s ease, background 0.15s ease; }
-.card-hover:hover { border-color: var(--hover-border); background: var(--color-card-2); }
+/* 卡片：白底 + 柔和投影（浅色底上靠投影分层，不靠描边） */
+.card-hover {
+  box-shadow: var(--card-shadow);
+  transition: box-shadow 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
+}
+.card-hover:hover {
+  box-shadow: var(--card-shadow-hover);
+  transform: translateY(-2px);
+  border-color: var(--hover-border);
+}
+
+/* 行动按钮：只有它是绿的 */
+.btn-action {
+  background: var(--color-action);
+  color: #fff;
+  box-shadow: 0 12px 24px -12px rgba(34, 192, 107, 0.9);
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.btn-action:hover { background: var(--color-action-deep); transform: translateY(-1px); }
+
+/* 标注底（预览稿里的 <mark>） */
+.mark-hl {
+  background: var(--color-periwinkle);
+  color: var(--color-ink);
+  border-radius: 8px;
+  padding: 1px 10px 3px;
+}
 
 /* 行数截断 */
 .clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
