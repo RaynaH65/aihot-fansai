@@ -24,7 +24,8 @@ try {
 
 // 业务模块必须在 .env 加载之后再 import（_db.js 在模块加载时捕获 DATABASE_URL）
 const { buildMergedItems } = await import('../web/api/_feed.js');
-const { dbEnabled, searchItems, querySocialPosts, socialStatus } = await import('../web/api/_db.js');
+const { dbEnabled, searchItems, searchTopicItems, querySocialPosts, socialStatus } = await import('../web/api/_db.js');
+const { topicByKey, topicUpstreamQuery } = await import('../web/api/_topics.js');
 const { applyStoredEnrichment, enrichInBackground, enrichMissingAndPersist, hideUntranslatedFreshPapers } =
   await import('../web/api/_enrich.js');
 const { runSocialScrape, hasApifyToken } = await import('../web/api/_social.js');
@@ -136,6 +137,21 @@ http
         const { rebuildStories } = await import('../web/api/_stories.js');
         moderation.stories = await rebuildStories();
         return sendJson(res, result.ok ? 200 : 502, { ...result, moderation });
+      }
+
+      // 0.5) 重点关注专题：/api/items?topic=t-music（关键词由 _topics.js 统一定义）
+      const topic = isItems ? topicByKey(params.get('topic')) : null;
+      if (topic) {
+        const take = Math.min(parseInt(params.get('take') || '120', 10) || 120, 200);
+        if (dbEnabled()) {
+          const rows = hideUntranslatedFreshPapers(await searchTopicItems(topic, take));
+          if (rows.length > 0) {
+            return sendJson(res, 200, { count: rows.length, items: rows, hasNext: false }, { 'x-source': 'neon-topic' });
+          }
+        }
+        params.delete('topic');
+        params.set('q', topicUpstreamQuery(topic));
+        params.set('take', String(Math.min(take, 100))); // 上游 take 上限 100，超了直接 400
       }
 
       // 1) 搜索：查自有历史库

@@ -4,7 +4,7 @@
 // 每轮 cron 用 MiniMax 重算一次，结果存 social_stories 表（latest 单行）。
 import { minimaxChat, parseModelJson, hasMinimaxKey } from './_minimax.js';
 import { querySocialPosts, saveStories, getStories, getSocialPostsByIds } from './_db.js';
-import { TOPICS } from './_topics.js';
+import { topicByKey } from './_topics.js';
 
 // 用可见的高热度帖跑一次聚类并入库。返回统计。
 export async function rebuildStories() {
@@ -16,7 +16,7 @@ export async function rebuildStories() {
 
   const payload = posts.map((p, i) => ({
     idx: i,
-    topic: TOPICS.find((t) => t.key === p.topic)?.label || p.topic,
+    topic: topicByKey(p.topic)?.label || p.topic,
     platform: p.platform,
     likes: p.likes,
     views: p.views,

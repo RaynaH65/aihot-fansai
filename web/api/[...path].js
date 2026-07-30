@@ -5,7 +5,8 @@
 // - /api/social：重点关注专题的社媒声量（Apify 定时抓，存 Neon）
 // - 配了 DATABASE_URL 时，把抓到的条目囤进 Neon，并让搜索跨全部历史
 import { buildMergedItems } from './_feed.js';
-import { dbEnabled, searchItems, querySocialPosts, socialStatus } from './_db.js';
+import { dbEnabled, searchItems, searchTopicItems, querySocialPosts, socialStatus } from './_db.js';
+import { topicByKey, topicUpstreamQuery } from './_topics.js';
 import { readStories } from './_stories.js';
 import { applyStoredEnrichment, enrichInBackground, hideUntranslatedFreshPapers } from './_enrich.js';
 
@@ -66,6 +67,36 @@ export default async function handler(req, res) {
       });
       const status = await socialStatus();
       return res.status(200).send(JSON.stringify({ ...status, posts }));
+    }
+
+    // 0.5) 重点关注专题：/api/items?topic=t-music —— 关键词由 _topics.js 统一定义，
+    //      跨全部历史聚合（内容模型还会整体收进兴趣域内的论文）。
+    const topic = isItems ? topicByKey(params.get('topic')) : null;
+    if (topic) {
+      const take = Math.min(parseInt(params.get('take') || '120', 10) || 120, 200);
+      let dbError = null;
+      if (dbEnabled()) {
+        try {
+          // 同样套「翻译好才上架」：内容模型专题几乎全是论文，别在信息流里露出英文标题
+          const rows = hideUntranslatedFreshPapers(await searchTopicItems(topic, take));
+          if (rows.length > 0) {
+            res.setHeader('content-type', 'application/json; charset=utf-8');
+            res.setHeader('x-source', 'neon-topic');
+            return res
+              .status(200)
+              .send(JSON.stringify({ count: rows.length, items: rows, hasNext: false }));
+          }
+        } catch (err) {
+          // 专题查询挂了（比如词表正则写错）不该让整页 502 —— 退回实时合并，用响应头暴露原因
+          dbError = String(err?.message || err).slice(0, 180);
+          console.error('[topic] db query failed', topic.key, dbError);
+        }
+      }
+      // 库里还没有（本地无 DB / 冷启动）→ 落到实时合并，用专题的代表词当上游关键词
+      if (dbError) res.setHeader('x-topic-db-error', encodeURIComponent(dbError));
+      params.delete('topic');
+      params.set('q', topicUpstreamQuery(topic));
+      params.set('take', String(Math.min(take, 100))); // 上游 take 上限 100，超了直接 400
     }
 
     // 1) 搜索：配了数据库就查自有历史库（可跨 30 天+），命中即返回。

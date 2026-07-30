@@ -2,7 +2,7 @@
 // 没配 DATABASE_URL 时全部退化为 no-op，站点行为跟以前完全一样。
 import { neon } from '@neondatabase/serverless';
 import { keywordBlocked } from './_moderation.js';
-import { matchesTopic, topicByKey } from './_topics.js';
+import { matchesTopic, topicByKey, topicKeysFor, buildTermRegex, PAPER_INTEREST_PG } from './_topics.js';
 
 // Vercel 的 Neon / Postgres 集成可能用不同的变量名注入连接串，挨个认一遍。
 const CANDIDATES = [
@@ -183,23 +183,13 @@ function rowToItem(r) {
 }
 
 // 跨全部历史的关键词搜索（标题或摘要命中）。
-// q 支持用 "|" 分隔多个关键词做 OR（用于「重点关注」专题聚合）。
+// q 支持用 "|" 分隔多个关键词做 OR。正则规则见 buildTermRegex（ASCII 整词、* 前缀、中文子串）。
 // 返回与前端一致的条目结构。
 export async function searchItems(q, take = 100) {
   if (!sql || !q) return [];
   await ensureSchema();
-  // 拆成多个词做 OR；每个词转义正则元字符，再用 | 连成正则交给 Postgres ~*（大小写不敏感、子串匹配，中文可用）
-  const terms = String(q)
-    .split('|')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (terms.length === 0) return [];
-  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // 英文/ASCII 词加整词边界（\m..\M），避免 "Udio" 命中 "Studio"；中文按子串匹配。
-  const isAscii = (s) => /^[\x00-\x7f]+$/.test(s);
-  const regex = terms
-    .map((t) => (isAscii(t) ? `\\m${esc(t)}\\M` : esc(t)))
-    .join('|');
+  const regex = buildTermRegex(String(q).split('|'));
+  if (!regex) return [];
   const rows = await sql`
     select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
            published_at, score, selected, reason, highlights, image
@@ -208,6 +198,36 @@ export async function searchItems(q, take = 100) {
     order by published_at desc
     limit ${take}
   `;
+  return rows.map(rowToItem);
+}
+
+// 「重点关注」专题的资讯：专题关键词命中全部历史。
+// paperFocus 的专题（内容模型）额外把「内容相关的论文」整体收进来 ——
+// 论文标题往往只写方法名（不带"扩散模型"这种词），靠关键词会漏，按 category=paper ∩ 兴趣域收更准。
+export async function searchTopicItems(topic, take = 120) {
+  if (!sql || !topic) return [];
+  await ensureSchema();
+  const regex = buildTermRegex(topic.terms);
+  if (!regex) return [];
+  const rows = topic.paperFocus
+    ? await sql`
+        select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
+               published_at, score, selected, reason, highlights, image
+        from items
+        where title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
+           or (category = 'paper' and (title ~* ${PAPER_INTEREST_PG} or summary ~* ${PAPER_INTEREST_PG}
+                                       or title_zh ~* ${PAPER_INTEREST_PG} or summary_zh ~* ${PAPER_INTEREST_PG}))
+        order by published_at desc
+        limit ${take}
+      `
+    : await sql`
+        select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
+               published_at, score, selected, reason, highlights, image
+        from items
+        where title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
+        order by published_at desc
+        limit ${take}
+      `;
   return rows.map(rowToItem);
 }
 
@@ -297,9 +317,12 @@ export async function querySocialPosts({ topic, platform, q, sort = 'heat', days
   const pf = platform || null;
   let rows;
   if (topic) {
+    // 专题合并前抓的存量帖存的是旧 key（t-drama/t-vmodel/t-world）→ 一并算进新专题
+    const t = topicByKey(topic);
+    const keys = t ? topicKeysFor(t) : [topic];
     rows = await sql`
       select * from social_posts
-      where topic = ${topic} and published_at >= ${since}
+      where topic = any(${keys}) and published_at >= ${since}
         and coalesce(blocked, false) = false
         and (${pf}::text is null or platform = ${pf})
       order by published_at desc limit 400

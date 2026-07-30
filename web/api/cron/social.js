@@ -1,6 +1,6 @@
 // Vercel Cron 定时抓社媒声量：X / Reddit / YouTube / Instagram 四平台 ×
-// 8 个重点专题近 7 天的高互动帖 → 安全过滤（黄赌毒/营销引流）→ 写入 Neon →
-// MiniMax 批量「翻译 + 审核 + 热度点判断」→ 热点聚类（今日热点）。
+// 6 个重点专题近 7 天的高互动帖 → 安全过滤（黄赌毒/营销引流）→ 写入 Neon →
+// MiniMax 批量「翻译 + 审核 + 热度点判断」→ 热点聚类（数据仍在算，前端「今日热点」板块已下线）。
 // 由 vercel.json 的 crons 触发；也可手动访问：
 //   /api/cron/social            全流程
 //   /api/cron/social?moderate=1 只跑翻译审核（清存量）

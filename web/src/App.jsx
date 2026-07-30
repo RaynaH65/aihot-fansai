@@ -17,17 +17,19 @@ const CATEGORIES = [
   { key: 'tip', label: '技巧' },
 ];
 
-// 「重点关注」专题（关键词用于查资讯历史库；社媒声量由后端按同 key 抓取）
+// 「重点关注」专题 —— 关键词口径在后端 api/_topics.js（唯一事实源），前端只认 key/label。
+// 资讯走 /api/items?topic=<key>，社媒声量走 /api/social?topic=<key>。
 const TOPICS = [
-  { key: 't-game', label: 'AI 互动影游', terms: ['互动影游', '互动剧', 'AI 游戏', 'AI游戏', '影游', 'interactive film', 'AI NPC'] },
-  { key: 't-video', label: 'AI 视频', terms: ['AI 视频', 'AI视频', '视频生成', 'text-to-video', '文生视频', 'Sora', 'Veo', 'Runway'] },
-  { key: 't-world', label: '世界模型', terms: ['世界模型', 'world model', 'world simulator', 'Genie'] },
-  { key: 't-vmodel', label: '视频模型', terms: ['视频模型', 'video model', '可灵', 'Kling', '即梦', 'Veo', 'Runway', 'Sora', '海螺'] },
-  { key: 't-music', label: 'AI 音乐', terms: ['AI 音乐', 'AI音乐', '音乐生成', 'Suno', 'Udio', '音乐模型', 'text-to-music'] },
-  { key: 't-comic', label: 'AI 漫画', terms: ['AI 漫画', 'AI漫画', '漫画生成', 'AI comic', 'webtoon'] },
-  { key: 't-drama', label: 'AI 漫剧', terms: ['漫剧', 'AI 短剧', 'AI短剧', '短剧'] },
-  { key: 't-dance', label: 'AI 舞蹈', terms: ['AI 舞蹈', 'AI舞蹈', '舞蹈生成', '动作生成', 'motion generation', 'dance'] },
+  { key: 't-music', label: 'AI 音乐' },
+  { key: 't-comic', label: 'AI 漫画/漫剧' },
+  { key: 't-dance', label: 'AI 舞蹈' },
+  { key: 't-video', label: 'AI 视频/互动视频' },
+  { key: 't-game', label: 'AI 游戏' },
+  { key: 't-model', label: '内容模型' },
 ];
+// 合并前的旧 key（社媒存量帖里还带着）→ 新专题，只为显示标签
+const LEGACY_TOPIC = { 't-drama': 't-comic', 't-vmodel': 't-video', 't-world': 't-model' };
+const topicLabel = (key) => TOPICS.find((t) => t.key === (LEGACY_TOPIC[key] || key))?.label || null;
 
 const CAT_META = {
   'ai-models': { label: '模型', color: 'var(--color-cat-model)' },
@@ -412,8 +414,9 @@ function Metric({ icon, value, hot }) {
 function MediaGrid({ media }) {
   if (!media || !media.length) return null;
   const items = media.slice(0, 2);
+  // 卡片是文字优先：图/视频压在 400px 宽以内，否则在宽屏下整块图会把正文挤成一条边
   return (
-    <div className={`mt-3 grid gap-1.5 ${items.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+    <div className={`mt-3 grid gap-1.5 max-w-[400px] ${items.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
       {items.map((m, i) => {
         if (m.type === 'video' && m.url) {
           return (
@@ -442,7 +445,7 @@ function MediaGrid({ media }) {
           );
         }
         return (
-          <Thumb key={i} src={m.preview} className={`w-full rounded-lg border border-[var(--color-line-2)] object-cover ${items.length > 1 ? 'aspect-square' : 'max-h-[280px]'}`} />
+          <Thumb key={i} src={m.preview} className={`w-full rounded-lg border border-[var(--color-line-2)] object-cover ${items.length > 1 ? 'aspect-square' : 'max-h-[240px]'}`} />
         );
       })}
     </div>
@@ -450,7 +453,7 @@ function MediaGrid({ media }) {
 }
 
 function SocialCard({ post, showTopic = false, rank = null }) {
-  const topic = TOPICS.find((t) => t.key === post.topic);
+  const label = topicLabel(post.topic);
   const [showOrig, setShowOrig] = useState(false);
   const translated = post.textZh && post.textZh !== post.text;
   const bodyText = translated && !showOrig ? post.textZh : post.text;
@@ -540,7 +543,7 @@ function SocialCard({ post, showTopic = false, rank = null }) {
         <Metric icon={I.reply} value={post.replies} />
         <Metric icon={I.eye} value={post.views} />
         <span className="ml-auto flex items-center gap-2.5 min-w-0">
-          {showTopic && topic && <span className="tape text-[var(--color-accent)] truncate">{topic.label}</span>}
+          {showTopic && label && <span className="tape text-[var(--color-accent)] truncate">{label}</span>}
           <a
             href={post.url}
             target="_blank"
@@ -629,75 +632,9 @@ function SocialStrip({ topicKey }) {
   );
 }
 
-// 今日热点：同一事件的多平台讨论聚类（源头 / 热度最高 / 上升最快）
-function StoriesSection() {
-  const [data, setData] = useState(null);
-  const [open, setOpen] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/social?view=stories')
-      .then((r) => r.json())
-      .then((d) => !cancelled && setData(d))
-      .catch(() => !cancelled && setData({ stories: [] }));
-    return () => { cancelled = true; };
-  }, []);
-
-  if (!data || !data.stories?.length) return null;
-  return (
-    <section className="mb-9">
-      <div className="flex items-center gap-3 mb-3.5">
-        <Icon d={I.spark} className="w-4 h-4 text-[var(--color-signal)]" />
-        <h2 className="text-[15px] masthead font-bold">今日热点</h2>
-        <span className="tape text-[var(--color-mute-2)]">同一事件的多平台讨论 · AI 聚类</span>
-        <span className="flex-1 h-px bg-[var(--color-line-2)]" />
-        {data.updatedAt && <span className="tape text-[var(--color-mute-2)]">{relTime(data.updatedAt)}更新</span>}
-      </div>
-      <div className="space-y-2.5">
-        {data.stories.map((s, i) => {
-          const isOpen = open === i;
-          return (
-            <div key={i} className={`border rounded-xl overflow-hidden transition-colors ${isOpen ? 'border-[var(--color-line)] bg-[var(--color-bg-2)]/40' : 'border-[var(--color-line-2)]'}`}>
-              <button
-                type="button"
-                onClick={() => setOpen(isOpen ? null : i)}
-                className="w-full text-left px-4 sm:px-5 py-4 flex items-start gap-3.5 group"
-              >
-                <span className={`font-mono text-[17px] leading-tight flex-none ${i < 3 ? 'text-[var(--color-signal)]' : 'text-[var(--color-mute-2)]'}`}>
-                  {String(i + 1).padStart(2, '0')}
-                </span>
-                <span className="flex-1 min-w-0">
-                  <span className="block text-[15.5px] masthead font-bold text-[var(--color-ink)] group-hover:text-[var(--color-accent)] transition-colors">
-                    {s.title}
-                  </span>
-                  <span className="block text-[12.5px] leading-relaxed text-[var(--color-mute)] mt-1">{s.summary}</span>
-                  <span className="flex items-center gap-2.5 mt-2">
-                    <span className="tape text-[var(--color-mute-2)]">{s.posts.length} 条讨论</span>
-                    <span className="flex items-center gap-1">
-                      {s.platforms?.map((p) => <PlatformBadge key={p} platform={p} />)}
-                    </span>
-                    <span className="tape text-[var(--color-accent)] truncate">
-                      {s.topics?.map((t) => TOPICS.find((x) => x.key === t)?.label).filter(Boolean).join(' · ')}
-                    </span>
-                  </span>
-                </span>
-                <Icon d={I.chev} className={`w-4 h-4 flex-none mt-1 text-[var(--color-mute-2)] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
-              </button>
-              {isOpen && (
-                <div className="px-4 sm:px-5 pb-4 space-y-3">
-                  {s.posts.map((p) => (
-                    <SocialCard key={p.id} post={p} showTopic />
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
 // 社媒热榜（全专题）
+// 注：「今日热点」聚类板块 2026-07-30 下线（图/视频占比过大、排版乱）；
+// 后端仍在算，接口 /api/social?view=stories 还在，要恢复的话把板块加回来即可。
 function SocialBoard() {
   const [posts, setPosts] = useState(null);
   const [sort, setSort] = useState('heat');
@@ -723,10 +660,10 @@ function SocialBoard() {
 
   return (
     <div>
-      <StoriesSection />
       <div className="flex items-center gap-3 mb-3.5">
         <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
         <h2 className="text-[15px] masthead font-bold">全部帖子</h2>
+        <span className="tape text-[var(--color-mute-2)]">近 7 天 · 按{sort === 'rising' ? '上升' : '热度'}排序</span>
         <span className="flex-1 h-px bg-[var(--color-line-2)]" />
       </div>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 mb-2.5">
@@ -924,7 +861,7 @@ function SidebarContent({ nav, go }) {
       <NavItem
         active={nav.view === 'social'}
         label="社媒热榜"
-        sub="X"
+        sub="RADAR"
         onClick={() => go({ view: 'social' })}
       />
     </>
@@ -1012,18 +949,18 @@ export default function App() {
   const url = useMemo(() => {
     if (nav.view === 'social') return null;
     if (nav.view === 'mode' && nav.mode === 'daily') return '/api/daily';
-    const q = activeTopic
-      ? activeTopic.terms.join('|')
-      : submittedQuery && submittedQuery.length >= 2
-        ? submittedQuery
-        : '';
+    // 专题：只传 key，关键词口径由后端 _topics.js 决定（前后端不再各存一份词表）
+    const q = !activeTopic && submittedQuery.length >= 2 ? submittedQuery : '';
     const params = new URLSearchParams({
       mode: mode === 'all' ? 'all' : 'selected',
-      take: q ? '100' : '50',
+      take: activeTopic ? '120' : q ? '100' : '50',
     });
-    if (!q) params.set('since', isoSinceDaysAgo(7));
-    if (!activeTopic && category !== 'all') params.set('category', category);
-    if (q) params.set('q', q);
+    if (activeTopic) params.set('topic', activeTopic.key);
+    else if (q) params.set('q', q);
+    else {
+      params.set('since', isoSinceDaysAgo(7));
+      if (category !== 'all') params.set('category', category);
+    }
     return `/api/items?${params.toString()}`;
   }, [nav, category, submittedQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 
