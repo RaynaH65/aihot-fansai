@@ -206,7 +206,7 @@ function StarButton({ item, className = '', hideUntilHover = false }) {
   );
 }
 
-// ---- 分享：复制当前视图的链接（?v= 参数，见 App 的路由同步） ----
+// ---- 分享：不传 href 时复制当前地址（视图是 ?v=、详情页是 ?i=，都是站内链接） ----
 
 function ShareButton({ href, label = '分享', compact = false }) {
   const [done, setDone] = useState(false);
@@ -255,7 +255,7 @@ function useTheme() {
       setResolved(r);
       document.documentElement.dataset.theme = r;
       const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', r === 'light' ? '#edf2fc' : '#121724');
+      if (meta) meta.setAttribute('content', r === 'light' ? '#eaf1fb' : '#0d1420');
     };
     apply();
     mq.addEventListener('change', apply);
@@ -499,8 +499,8 @@ function HotTopics() {
 
   if (!topics || topics.length === 0) return null;
   return (
-    // 整块反色：深色主题下是亮块、浅色主题下是黑块。信息流一路平铺时靠它切一刀
-    <section className="panel-invert mb-8 rounded-lg overflow-hidden anim-rise">
+    // 整块渐变（蓝→青→薄荷）：信息流一路平铺时靠它切一刀，也是全站唯一的大面积渐变
+    <section className="panel-invert mb-8 rounded-xl overflow-hidden anim-rise">
       <div className="flex items-baseline gap-3 px-5 sm:px-6 pt-5 pb-4">
         <h2 className="subhead text-[19px] leading-none">当前热点</h2>
         <span className="tape">全网多信源同时报道 · AI HOT</span>
@@ -513,7 +513,7 @@ function HotTopics() {
               <div className="flex items-baseline gap-4 px-5 sm:px-6 py-3">
                 <span
                   className="figure text-[22px] leading-none w-7 flex-none tabular-nums"
-                  style={{ color: 'var(--color-action)', opacity: i < 3 ? 1 : 0.5 }}
+                  style={{ color: 'var(--invert-figure)', opacity: i < 3 ? 1 : 0.55 }}
                 >
                   {String(i + 1).padStart(2, '0')}
                 </span>
@@ -1158,8 +1158,8 @@ function DetailView({ item, onBack }) {
           <Icon d={I.back} className="w-4 h-4" /> 返回情报流
         </button>
         <span className="flex-1" />
-        {/* 分享单条 = 复制这条的原文链接（同事点开就是原文，比站内链接实用） */}
-        <ShareButton href={item.permalink || item.url} label="分享这条" />
+        {/* 分享单条 = 复制站内链接（?i=，同事点开进的是这个详情页）。原文在下面「阅读原文」 */}
+        <ShareButton label="分享这条" />
         <StarButton item={item} />
       </div>
 
@@ -1354,6 +1354,34 @@ function SidebarContent({ nav, go }) {
 
 // ============ 主应用 ============
 
+// 单条 ⇄ URL 的 ?i= 参数：原文地址 base64url 编码后挂在自己站上，
+// 这样「分享这条」复制出去的是站内链接（同事点开进的是情报局的详情页，
+// 有中译标题/亮点/编辑判断/相关声量），而不是直接跳走的原文地址 —— 原文在详情页里点「阅读原文」。
+// 不做短 id 是因为 items 表主键就是 url，加一列短码要额外洗库，收益只有链接短一点。
+function encodeItemParam(url) {
+  try {
+    const bytes = new TextEncoder().encode(url);
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  } catch {
+    return encodeURIComponent(url);
+  }
+}
+function decodeItemParam(v) {
+  if (!v) return null;
+  if (/^https?:\/\//i.test(v)) return v; // 手改成明文地址的也认
+  try {
+    const b64 = v.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const out = new TextDecoder().decode(bytes);
+    return /^https?:\/\//i.test(out) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 // 视图 ⇄ URL 的 ?v= 参数：让每个视图都有一条可以发给同事的链接。
 // 用查询参数而不是路径，是因为站点是 Vite SPA、Vercel 上没配 rewrites，路径会 404。
 function navToParam(nav) {
@@ -1386,21 +1414,34 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(() => new Set());
   const [showTop, setShowTop] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [deepLinking, setDeepLinking] = useState(false); // 带 ?i= 进站、那一条还在路上
   const [drawer, setDrawer] = useState(false);
   const searchRef = useRef(null);
   const { theme, resolved, cycle } = useTheme();
   const logoSrc = resolved === 'light' ? '/logo.svg' : '/logo-dark.svg';
 
-  // 详情页接入浏览器历史：打开时 pushState，浏览器返回/手势左滑/Esc 都能回列表
+  // 详情页接入浏览器历史 + 地址栏 ?i=：
+  // pushState 带上这条的 ?i=，所以浏览器返回/手势左滑/Esc 回列表时地址栏会自己退回去，
+  // 而停在详情页时 window.location.href 就是可以直接发出去的站内链接。
   const openItem = (item) => {
     setSelected(item);
     try {
-      window.history.pushState({ fansaiDetail: true }, '');
-    } catch { /* ignore */ }
+      const url = new URL(window.location.href);
+      if (item?.url) url.searchParams.set('i', encodeItemParam(item.url));
+      window.history.pushState({ fansaiDetail: true }, '', url.toString());
+    } catch {
+      try { window.history.pushState({ fansaiDetail: true }, ''); } catch { /* ignore */ }
+    }
   };
   const closeDetail = () => {
-    if (window.history.state?.fansaiDetail) window.history.back(); // 触发 popstate 统一关闭
-    else setSelected(null);
+    if (window.history.state?.fansaiDetail) return window.history.back(); // 触发 popstate 统一关闭
+    setSelected(null);
+    // 直接从分享链接进来的（历史里没有上一页）：手动把 ?i= 摘掉
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('i');
+      window.history.replaceState(window.history.state, '', url.toString());
+    } catch { /* ignore */ }
   };
   useEffect(() => {
     // 详情页状态下刷新会把 fansaiDetail 残留在基准历史条目上，进站时清掉
@@ -1410,6 +1451,21 @@ export default function App() {
     const onPop = () => setSelected(null);
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // 带 ?i= 进站：把那一条捞回来直接打开详情页（库里查不到就回退到实时信息流，见 /api/item）
+  useEffect(() => {
+    let target;
+    try { target = decodeItemParam(new URLSearchParams(window.location.search).get('i')); } catch { return; }
+    if (!target) return;
+    let cancelled = false;
+    setDeepLinking(true);
+    fetch(`/api/item?url=${encodeURIComponent(target)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled && d?.item) setSelected(d.item); })
+      .catch(() => { /* 取不到就正常显示信息流 */ })
+      .finally(() => !cancelled && setDeepLinking(false));
+    return () => { cancelled = true; };
   }, []);
   useEffect(() => {
     if (!selected) return;
@@ -1429,12 +1485,13 @@ export default function App() {
     setCategory('all');
     setQuery('');
     setSubmittedQuery('');
-    // 同步到地址栏，右上角「分享」复制的就是这条链接
+    // 同步到地址栏，右上角「分享」复制的就是这条链接（切视图时把单条的 ?i= 一起摘掉）
     try {
       const v = navToParam(next);
       const url = new URL(window.location.href);
       if (v) url.searchParams.set('v', v);
       else url.searchParams.delete('v');
+      url.searchParams.delete('i');
       window.history.replaceState(window.history.state, '', url.toString());
     } catch { /* ignore */ }
     window.scrollTo({ top: 0 });
@@ -1522,7 +1579,7 @@ export default function App() {
    <StarCtx.Provider value={star}>
     <div className="min-h-screen flex">
       {/* ---- 桌面侧栏 ---- */}
-      <aside className="hidden lg:flex w-[232px] flex-none border-r border-[var(--color-line-2)] bg-[var(--color-bg-2)]/80 backdrop-blur flex-col sticky top-0 h-screen overflow-y-auto">
+      <aside className="hidden lg:flex w-[232px] flex-none border-r border-[var(--color-line-2)] bg-[var(--color-bg-2)]/55 glass flex-col sticky top-0 h-screen overflow-y-auto">
         <div className="px-5 pt-6 pb-5">
           <div className="flex items-center gap-2.5">
             <img
@@ -1554,7 +1611,7 @@ export default function App() {
       </aside>
 
       {/* ---- 移动端顶栏 ---- */}
-      <div className="lg:hidden fixed top-0 inset-x-0 z-40 bg-[var(--color-bg)]/85 backdrop-blur border-b border-[var(--color-line-2)]">
+      <div className="lg:hidden fixed top-0 inset-x-0 z-40 bg-[var(--color-bg)]/70 glass border-b border-[var(--color-line-2)]">
         <div className="flex items-center gap-3 px-4 h-[52px]">
           <button onClick={() => setDrawer(true)} aria-label="菜单" className="text-[var(--color-ink-2)]">
             <Icon d={I.menu} className="w-5 h-5" />
@@ -1570,8 +1627,8 @@ export default function App() {
       {/* ---- 移动端抽屉 ---- */}
       {drawer && (
         <div className="lg:hidden fixed inset-0 z-50">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setDrawer(false)} />
-          <div className="absolute left-0 top-0 bottom-0 w-[264px] bg-[var(--color-bg-2)] border-r border-[var(--color-line)] p-4 overflow-y-auto anim-rise">
+          <div className="absolute inset-0 bg-[rgba(12,22,44,0.45)] backdrop-blur-[2px]" onClick={() => setDrawer(false)} />
+          <div className="absolute left-0 top-0 bottom-0 w-[264px] bg-[var(--color-bg-2)]/85 glass border-r border-[var(--color-line)] p-4 overflow-y-auto anim-rise">
             <div className="flex items-center justify-between mb-4 px-1">
               <img src={logoSrc} alt="FansAI" className="h-[20px] w-auto" />
               <button onClick={() => setDrawer(false)} aria-label="关闭" className="text-[var(--color-mute)]">
@@ -1590,6 +1647,8 @@ export default function App() {
         <div className="px-4 sm:px-8 xl:px-12 py-7 sm:py-9">
           {selected ? (
             <DetailView item={selected} onBack={closeDetail} />
+          ) : deepLinking ? (
+            <Loading text="打开分享的这条" />
           ) : (
             <>
               {/* 报头 */}

@@ -188,6 +188,19 @@ function rowToItem(r) {
   };
 }
 
+// 按原文 url 取单条 —— 站内分享链接（?i=）落地时用它把那一条捞出来。
+// 库里没有（比如刚发布还没囤进来）返回 null，由调用方回退到实时信息流里找。
+export async function getItemByUrl(url) {
+  if (!sql || !url) return null;
+  await ensureSchema();
+  const rows = await sql`
+    select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
+           published_at, score, selected, reason, highlights, image
+    from items where url = ${url} limit 1
+  `;
+  return rows.length ? rowToItem(rows[0]) : null;
+}
+
 // 跨全部历史的关键词搜索（标题或摘要命中）。
 // q 支持用 "|" 分隔多个关键词做 OR。正则规则见 buildTermRegex（ASCII 整词、* 前缀、中文子串）。
 // 返回与前端一致的条目结构。

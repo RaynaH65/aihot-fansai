@@ -24,7 +24,7 @@ try {
 
 // 业务模块必须在 .env 加载之后再 import（_db.js 在模块加载时捕获 DATABASE_URL）
 const { buildMergedItems } = await import('../web/api/_feed.js');
-const { dbEnabled, searchItems, searchTopicItems, querySocialPosts, socialStatus } = await import('../web/api/_db.js');
+const { dbEnabled, searchItems, searchTopicItems, getItemByUrl, querySocialPosts, socialStatus } = await import('../web/api/_db.js');
 const { topicByKey, topicUpstreamQuery } = await import('../web/api/_topics.js');
 const { clusterItems } = await import('../web/api/_cluster.js');
 const { fetchHotTopics, fetchDaily, fetchDailyArchive } = await import('../web/api/_upstream.js');
@@ -90,6 +90,26 @@ http
       if (subPath === 'cron/weekly') {
         if (!dbEnabled()) return sendJson(res, 200, { ok: false, reason: 'DATABASE_URL 未配置' });
         return sendJson(res, 200, await buildWeekly({ force: params.get('force') === '1' }));
+      }
+
+      // 0.07) 单条（站内分享链接 ?i= 落地用），与线上 [...path].js 同一套回退顺序
+      if (subPath === 'item') {
+        const url = (params.get('url') || '').trim();
+        if (!url) return sendJson(res, 400, { error: 'missing_url' });
+        if (dbEnabled()) {
+          const item = await getItemByUrl(url);
+          if (item) return sendJson(res, 200, { item });
+        }
+        const p = new URLSearchParams({
+          mode: 'all',
+          since: new Date(Date.now() - 7 * 86400_000).toISOString(),
+          take: '100',
+        });
+        const { items } = await buildMergedItems(p);
+        const hit = items.find((i) => i.url === url) || null;
+        if (!hit) return sendJson(res, 404, { error: 'item_not_found' });
+        const [enriched] = dbEnabled() ? (await applyStoredEnrichment([hit])).items : [hit];
+        return sendJson(res, 200, { item: enriched });
       }
 
       // 0.a) 今日热点（聚类）

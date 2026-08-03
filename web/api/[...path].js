@@ -7,7 +7,7 @@
 // - /api/weekly：FansAI 自建周报（六个重点方向 + 社媒声量，见 _weekly.js）
 // - 配了 DATABASE_URL 时，把抓到的条目囤进 Neon，并让搜索跨全部历史
 import { buildMergedItems } from './_feed.js';
-import { dbEnabled, searchItems, searchTopicItems, querySocialPosts, socialStatus } from './_db.js';
+import { dbEnabled, searchItems, searchTopicItems, getItemByUrl, querySocialPosts, socialStatus } from './_db.js';
 import { topicByKey, topicUpstreamQuery } from './_topics.js';
 import { clusterItems } from './_cluster.js';
 import { readStories } from './_stories.js';
@@ -20,6 +20,8 @@ const CORS = {
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
 };
+
+const isoDaysAgo = (d) => new Date(Date.now() - d * 86400_000).toISOString();
 
 export default async function handler(req, res) {
   for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v);
@@ -64,6 +66,30 @@ export default async function handler(req, res) {
       res.setHeader('content-type', 'application/json; charset=utf-8');
       if (!dbEnabled()) return res.status(200).send(JSON.stringify({ report: null, weeks: [] }));
       return res.status(200).send(JSON.stringify(await readWeekly(params.get('week'))));
+    }
+
+    // 0.07) 单条：/api/item?url=<原文地址> —— 站内分享链接 ?i= 落地时用来把那一条捞回来。
+    //       先查自有库（有翻译/亮点/编辑判断），库里没有再去实时信息流里找同 url 的那条。
+    if (subPath === 'item') {
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      const url = (params.get('url') || '').trim();
+      if (!url) return res.status(400).send(JSON.stringify({ error: 'missing_url' }));
+
+      if (dbEnabled()) {
+        const item = await getItemByUrl(url);
+        if (item) {
+          res.setHeader('x-source', 'neon-item');
+          return res.status(200).send(JSON.stringify({ item }));
+        }
+      }
+      // 兜底：本地无库、或刚发布还没囤进来 —— 从近 7 天的合并信息流里找
+      const fallbackParams = new URLSearchParams({ mode: 'all', since: isoDaysAgo(7), take: '100' });
+      const { items } = await buildMergedItems(fallbackParams);
+      const hit = items.find((i) => i.url === url) || null;
+      if (!hit) return res.status(404).send(JSON.stringify({ error: 'item_not_found' }));
+      const [enriched] = dbEnabled() ? (await applyStoredEnrichment([hit])).items : [hit];
+      res.setHeader('x-source', 'live-feed');
+      return res.status(200).send(JSON.stringify({ item: enriched }));
     }
 
     // 0) 社媒声量：/api/social?topic=&platform=&sort=heat|rising&days=&take= 或 ?q=Suno
@@ -162,7 +188,7 @@ export default async function handler(req, res) {
       JSON.stringify({
         error: 'not_found',
         path: `/api/${subPath}`,
-        available: ['/api/items', '/api/hot-topics', '/api/daily', '/api/dailies', '/api/weekly', '/api/social'],
+        available: ['/api/items', '/api/item', '/api/hot-topics', '/api/daily', '/api/dailies', '/api/weekly', '/api/social'],
       })
     );
   } catch (err) {
