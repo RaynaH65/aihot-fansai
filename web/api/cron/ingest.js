@@ -7,8 +7,10 @@
 //   /api/cron/ingest?weekly=1      任意一天补生成（已存在则跳过）
 //   /api/cron/ingest?weekly=force  重算覆盖本期
 //   /api/cron/ingest?weekly=only   只跑周报，不囤货
+//   /api/cron/ingest?pages=N       往回多翻 N 页（每页 100 条，上限 8 ≈ 上游的整个 7 天窗口），断档后回补用
 import { buildMergedItems } from '../_feed.js';
-import { dbEnabled, dbVar, getBackfillItems } from '../_db.js';
+import { dbEnabled, dbVar, getBackfillItems, upsertItems } from '../_db.js';
+import { fetchItems } from '../_upstream.js';
 import { applyStoredEnrichment, enrichMissingAndPersist } from '../_enrich.js';
 import { hasMinimaxKey } from '../_minimax.js';
 import { buildWeekly } from '../_weekly.js';
@@ -49,6 +51,24 @@ export default async function handler(req, res) {
     const { enrichMap } = await applyStoredEnrichment(items);
     const stats = await enrichMissingAndPersist(items, enrichMap); // 全量补齐（含 upsert）
 
+    // 往回翻页囤货：上游工作日一天 150–200 条，只拿第一页的 100 条每天都会漏；
+    // 默认再翻 2 页（共约 300 条，覆盖 1.5–2 天）。这些页只入库不做富化 ——
+    // 翻译/理由/亮点由下面的存量回填按每轮 40 条慢慢补，不拖长本次任务。
+    const pages = Math.min(Math.max(parseInt(u.searchParams.get('pages') || '3', 10) || 3, 1), 8);
+    let older = { pages: 0, stored: 0 };
+    try {
+      let cursor = (await fetchItems(params)).parsed.nextCursor; // 第一页刚取过，命中进程内缓存，不多打上游
+      for (let i = 1; i < pages && cursor; i++) {
+        const r = await fetchItems(new URLSearchParams({ mode: 'all', take: '100', cursor }));
+        if (r.status !== 200) { older.error = `upstream ${r.status}`; break; }
+        older.stored += await upsertItems(r.parsed.items);
+        older.pages++;
+        cursor = r.parsed.hasNext ? r.parsed.nextCursor : null;
+      }
+    } catch (e) {
+      older.error = String(e?.message || e);
+    }
+
     // 历史库存量回填：每轮补最多 40 条旧数据的翻译/理由/亮点/配图，几天内逐步清完积压
     let backfill = null;
     try {
@@ -82,6 +102,7 @@ export default async function handler(req, res) {
       hasMinimaxKey: hasMinimaxKey(), // 诊断：函数能否读到 key（不暴露 key 本身）
       fetched: items.length,
       ...stats,
+      older,
       backfill,
       weekly,
     });
