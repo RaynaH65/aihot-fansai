@@ -41,8 +41,9 @@ export const I = {
 export function StarButton({ item, className = '', hideUntilHover = false }) {
   const { toggle, isStarred } = useContext(StarCtx);
   const on = isStarred(item.url);
-  // 已收藏的常亮；没收藏的平时藏起来，鼠标划过卡片才出现，避免每张卡都挂个星星
-  const vis = hideUntilHover && !on ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : '';
+  // 已收藏的常亮；没收藏的平时藏起来，鼠标划过卡片才出现，避免每张卡都挂个星星。
+  // 触屏没有「划过」，藏起来就永远点不到 —— 没有悬停能力的设备上一直显示
+  const vis = hideUntilHover && !on ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100' : '';
   return (
     <button
       type="button"

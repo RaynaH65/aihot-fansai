@@ -148,7 +148,8 @@ function StoryPanel({ topic }) {
 export function HotTopics() {
   const [topics, setTopics] = useState(null);
   const [open, setOpen] = useState(null);
-  // 窄屏默认只露前 5 条（10 条全铺开会占满首屏，把资讯流挤到屏幕外）；宽屏分两栏，10 条全显示
+  // 默认只露前几条（10 条全铺开会占满首屏，把资讯流挤到屏幕外）：
+  // 手机 3 条、平板到小桌面 5 条；宽屏分两栏，10 条全显示
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -161,7 +162,8 @@ export function HotTopics() {
 
   if (!topics || topics.length === 0) return null;
   const half = Math.ceil(topics.length / 2);
-  const FOLD = 5;
+  const FOLD_SM = 3; // 手机
+  const FOLD = 5; // sm 起
   return (
     // 整块渐变（蓝→青→薄荷）：信息流一路平铺时靠它切一刀，也是全站唯一的大面积渐变
     <section className="panel-invert mb-8 rounded-xl overflow-hidden anim-rise">
@@ -181,7 +183,7 @@ export function HotTopics() {
             <li
               key={t.id}
               style={{ borderColor: 'var(--invert-line)' }}
-              className={`border-t min-w-0 ${i >= FOLD && !expanded ? 'hidden xl:block' : ''}`}
+              className={`border-t min-w-0 ${expanded ? '' : i >= FOLD ? 'hidden xl:block' : i >= FOLD_SM ? 'hidden sm:block' : ''}`}
             >
               <div className="flex items-baseline gap-4 px-5 sm:px-6 py-3">
                 <span
@@ -216,12 +218,12 @@ export function HotTopics() {
       </ul>
       ))}
       </div>
-      {topics.length > FOLD && (
+      {topics.length > FOLD_SM && (
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
           style={{ borderColor: 'var(--invert-line)' }}
-          className="xl:hidden w-full border-t px-5 sm:px-6 py-2.5 tape inline-flex items-center justify-center gap-1.5 opacity-75 hover:opacity-100 transition-opacity"
+          className={`xl:hidden w-full border-t px-5 sm:px-6 py-2.5 tape inline-flex items-center justify-center gap-1.5 opacity-75 hover:opacity-100 transition-opacity ${topics.length > FOLD ? '' : 'sm:hidden'}`}
         >
           {expanded ? '收起' : `展开全部 ${topics.length} 条`}
           <Icon d={I.chev} className={`w-3 h-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />

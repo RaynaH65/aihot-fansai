@@ -19,8 +19,14 @@ export default function App() {
   });
   const star = useStarred();
   const [category, setCategory] = useState('all');
-  const [query, setQuery] = useState('');
-  const [submittedQuery, setSubmittedQuery] = useState('');
+  // 搜索词写在地址栏 ?q= 里：分享出去的链接带着搜索，对方打开看到的是同一份结果
+  const [query, setQuery] = useState(() => {
+    try { return (new URLSearchParams(window.location.search).get('q') || '').trim(); } catch { return ''; }
+  });
+  const [submittedQuery, setSubmittedQuery] = useState(query);
+  // 「加载更多」翻出来的后续页（接在 data.items 后面），换视图/换筛选时清空
+  const [extra, setExtra] = useState({ items: [], cursor: null, hasNext: false });
+  const [loadingMore, setLoadingMore] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -105,9 +111,22 @@ export default function App() {
       if (v) url.searchParams.set('v', v);
       else url.searchParams.delete('v');
       url.searchParams.delete('i');
+      url.searchParams.delete('q');
       window.history.replaceState(window.history.state, '', url.toString());
     } catch { /* ignore */ }
     window.scrollTo({ top: 0 });
+  };
+
+  const submitSearch = (raw) => {
+    const q = raw.trim();
+    setQuery(q);
+    setSubmittedQuery(q);
+    try {
+      const url = new URL(window.location.href);
+      if (q) url.searchParams.set('q', q);
+      else url.searchParams.delete('q');
+      window.history.replaceState(window.history.state, '', url.toString());
+    } catch { /* ignore */ }
   };
 
   const toggleDate = (k) =>
@@ -154,17 +173,43 @@ export default function App() {
     setLoading(true);
     setError(null);
     setData(null);
+    setExtra({ items: [], cursor: null, hasNext: false });
     fetch(url)
       // 非 2xx 不能当正常数据用：502 的 body 里没有 items，会被渲染成一张空白页
       .then((r) => r.json().catch(() => ({})).then((d) => {
         if (!r.ok) throw new Error(d.error === 'no_report' ? '这一期日报还没有' : d.detail || d.error || `接口返回 ${r.status}`);
         return d;
       }))
-      .then((d) => !cancelled && setData(d))
+      .then((d) => {
+        if (cancelled) return;
+        setData(d);
+        setExtra({ items: [], cursor: d.nextCursor || null, hasNext: !!d.hasNext && !!d.nextCursor });
+      })
       .catch((e) => !cancelled && setError(e?.message || String(e)))
       .finally(() => !cancelled && setLoading(false));
     return () => { cancelled = true; };
   }, [url]);
+
+  // 加载更多：同一组筛选参数 + 上一页给的游标。请求期间换了视图（url 变了）就丢弃这次结果
+  const urlRef = useRef(url);
+  urlRef.current = url;
+  const loadMore = () => {
+    if (!url || !extra.cursor || loadingMore) return;
+    const asked = url;
+    setLoadingMore(true);
+    fetch(`${url}&cursor=${encodeURIComponent(extra.cursor)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`接口返回 ${r.status}`))))
+      .then((d) => {
+        if (urlRef.current !== asked) return;
+        setExtra((prev) => ({
+          items: [...prev.items, ...(d.items || [])],
+          cursor: d.nextCursor || null,
+          hasNext: !!d.hasNext && !!d.nextCursor && (d.items || []).length > 0,
+        }));
+      })
+      .catch(() => { /* 失败就保留按钮，可以再点一次 */ })
+      .finally(() => setLoadingMore(false));
+  };
 
   const currentMode = MODES.find((m) => m.key === mode);
   const headerLabel =
@@ -184,9 +229,36 @@ export default function App() {
           ? `跨全部历史聚合「${activeTopic.label}」相关情报与声量`
           : currentMode?.subtitle;
 
-  const items = data?.items || [];
+  const searching = submittedQuery.length >= 2;
+  const items = useMemo(() => {
+    let list = data?.items || [];
+    if (extra.items.length) {
+      // 后续页与首屏可能有重叠（首屏混了论文源、折叠过同一事件），按 url 去重后统一按时间排
+      const seen = new Set(list.map((i) => i.url));
+      list = [...list, ...extra.items.filter((i) => !seen.has(i.url) && seen.add(i.url))].sort(
+        (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
+      );
+    }
+    // 搜索结果来自历史库，接口不按分类筛 —— 在这里筛，分类按钮在搜索时照样管用
+    if (!activeTopic && searching && category !== 'all') list = list.filter((i) => i.category === category);
+    // 专题页的搜索：在已载入的本专题条目里按标题/摘要/来源筛
+    if (activeTopic && searching) {
+      // 英文词按整词匹配（和后端词表同一口径：Udio 不该命中 Studio，但允许紧挨中文），中文按子串
+      const needle = submittedQuery.toLowerCase();
+      const ascii = /^[\x20-\x7e]+$/.test(needle);
+      const re = ascii ? new RegExp(`(?<![a-z0-9])${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i') : null;
+      list = list.filter((i) =>
+        [i.title, i.title_en, i.summary, i.source].some((t) => {
+          const text = String(t || '');
+          return re ? re.test(text) : text.toLowerCase().includes(needle);
+        })
+      );
+    }
+    return list;
+  }, [data, extra.items, activeTopic, searching, submittedQuery, category]);
   const grouped = useMemo(() => groupByDate(items), [items]);
-  const latestAt = items[0]?.publishedAt;
+  const latestAt = data?.items?.[0]?.publishedAt;
+  const showFilterBar = activeTopic || (nav.view === 'mode' && nav.mode !== 'daily' && nav.mode !== 'weekly');
 
   const now = new Date();
   const dateStamp = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}.${String(now.getDate()).padStart(2, '0')}`;
@@ -301,10 +373,10 @@ export default function App() {
               {/* 我的收藏 */}
               {nav.view === 'starred' && <StarredView onOpen={openItem} />}
 
-              {/* 过滤栏（普通浏览模式） */}
-              {nav.view === 'mode' && nav.mode !== 'daily' && nav.mode !== 'weekly' && (
+              {/* 过滤栏（普通浏览模式：分类 + 搜索全部历史；专题页：只有本专题内搜索） */}
+              {showFilterBar && (
                 <div className="mb-6 flex flex-wrap items-center gap-2 anim-rise" style={{ animationDelay: '80ms' }}>
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1">
+                  {!activeTopic && <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1">
                     {CATEGORIES.map((c) => (
                       <button
                         key={c.key}
@@ -318,11 +390,11 @@ export default function App() {
                         {c.label}
                       </button>
                     ))}
-                  </div>
+                  </div>}
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      setSubmittedQuery(query.trim());
+                      submitSearch(query);
                     }}
                     className="ml-auto flex items-center gap-2 flex-1 sm:flex-none min-w-[180px]"
                   >
@@ -332,14 +404,14 @@ export default function App() {
                         ref={searchRef}
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
-                        placeholder="搜索全部历史…"
+                        placeholder={activeTopic ? `在「${activeTopic.label}」内搜索…` : '搜索全部历史…'}
                         className="w-full text-[13px] pl-8 pr-3 py-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-card)] placeholder:text-[var(--color-mute-2)] focus:outline-none focus:border-[var(--color-accent-deep)] transition-colors"
                       />
                     </div>
                     {submittedQuery && (
                       <button
                         type="button"
-                        onClick={() => { setQuery(''); setSubmittedQuery(''); }}
+                        onClick={() => submitSearch('')}
                         className="tape text-[var(--color-mute)] hover:text-[var(--color-ink)]"
                       >
                         清除
@@ -380,8 +452,9 @@ export default function App() {
                   {items.length === 0 && (
                     <Empty>
                       暂无内容
-                      {activeTopic && <span> · 专题「{activeTopic.label}」（历史库攒够后会更多）</span>}
-                      {!activeTopic && submittedQuery && <span> · 关键词 "{submittedQuery}"</span>}
+                      {activeTopic && !searching && <span> · 专题「{activeTopic.label}」（历史库攒够后会更多）</span>}
+                      {searching && <span> · 关键词 "{submittedQuery}"</span>}
+                      {activeTopic && searching && <span> · 只在本专题已载入的条目里找</span>}
                     </Empty>
                   )}
                   {grouped.map(([k, group], gi) => {
@@ -401,6 +474,18 @@ export default function App() {
                       </div>
                     );
                   })}
+                  {extra.hasNext && !searching && (
+                    <div className="pt-2 pb-6 sm:pl-[68px]">
+                      <button
+                        type="button"
+                        onClick={loadMore}
+                        disabled={loadingMore}
+                        className="w-full py-3 rounded-lg border border-[var(--color-line)] bg-[var(--color-card)] text-[13px] text-[var(--color-mute)] hover:text-[var(--color-accent)] hover:border-[var(--hover-border)] transition-colors disabled:opacity-60"
+                      >
+                        {loadingMore ? '加载中…' : '加载更多'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </>
