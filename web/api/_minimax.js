@@ -46,8 +46,18 @@ async function callOnce(model, prompt, maxTokens) {
   if (data?.base_resp && data.base_resp.status_code !== 0) {
     return { error: `${data.base_resp.status_code} ${data.base_resp.status_msg}`, code: data.base_resp.status_code };
   }
-  const content = data?.choices?.[0]?.message?.content;
-  return content ? { content } : { error: '空响应' };
+  const choice = data?.choices?.[0];
+  const content = choice?.message?.content;
+  if (content) return { content };
+  // 空正文：常见于输出被截断（推理把 max_tokens 用完）或内容过滤。把线索带出去，并让调用方换个模型再试
+  const u = data?.usage || {};
+  const why = [
+    `finish=${choice?.finish_reason ?? '无'}`,
+    `tokens=${u.prompt_tokens ?? '?'}+${u.completion_tokens ?? '?'}`,
+    data?.input_sensitive ? '输入触发内容过滤' : '',
+    data?.output_sensitive ? '输出触发内容过滤' : '',
+  ].filter(Boolean).join(' ');
+  return { error: `空响应（${why}）`, empty: true };
 }
 
 // 发一轮对话，返回纯文本（失败返回 null，不抛错；原因见 lastMinimaxError()）
@@ -61,6 +71,7 @@ export async function minimaxChat(prompt, { maxTokens = 4000, model } = {}) {
       lastError = `[${m}] ${r.error}`;
       console.error('[minimax]', lastError);
       if (r.code === STATUS_MODEL_RETIRED) { retired.add(m); continue; } // 模型下线：换下一个
+      if (r.empty) continue; // 这个模型给了空正文：换下一个试试
       return null; // 其它错误（限流/余额/密钥）换模型也没用
     } catch (err) {
       lastError = `[${m}] ${err?.message || err}`;
