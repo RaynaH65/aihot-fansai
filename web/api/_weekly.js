@@ -7,7 +7,7 @@
 // 口径：覆盖「上一个完整 ISO 周」（周一 00:00 → 周日 24:00，北京时间），
 // key 形如 2026-W31。同一周重复生成会覆盖，幂等。
 // 触发：搭车 ingest cron（周一自动跑，不占新的 cron 槽）；也可 /api/cron/ingest?weekly=1 手动补。
-import { minimaxChat, parseModelJson, hasMinimaxKey } from './_minimax.js';
+import { minimaxChat, parseModelJson, hasMinimaxKey, lastMinimaxError, WEEKLY_MODEL } from './_minimax.js';
 import { TOPICS } from './_topics.js';
 import { searchTopicItemsInRange, querySocialPosts, saveWeekly, getWeekly, listWeeks } from './_db.js';
 
@@ -116,9 +116,11 @@ ${JSON.stringify(payload, null, 1)}
 
 只输出 JSON，不要 markdown 代码块，不要解释。`;
 
-  const parsed = parseModelJson(await minimaxChat(prompt, { maxTokens: 6000 }));
+  // 推理模型的思考也算在 max_tokens 里，给足余量，免得正文被截断成半截 JSON
+  const raw = await minimaxChat(prompt, { maxTokens: 12000, model: WEEKLY_MODEL });
+  const parsed = parseModelJson(raw);
   if (!parsed || !Array.isArray(parsed.sections)) {
-    return { ok: false, week: key, reason: 'minimax 输出解析失败' };
+    return { ok: false, week: key, reason: raw ? 'minimax 输出解析失败' : `minimax 调用失败：${lastMinimaxError() || '未知'}` };
   }
 
   // 把模型输出跟真实条目对齐：每个方向附上本周条目数与代表条目（前端可点开原文）

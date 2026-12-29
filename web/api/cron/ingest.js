@@ -12,7 +12,7 @@ import { buildMergedItems } from '../_feed.js';
 import { dbEnabled, dbVar, getBackfillItems, upsertItems } from '../_db.js';
 import { fetchItems } from '../_upstream.js';
 import { applyStoredEnrichment, enrichMissingAndPersist } from '../_enrich.js';
-import { hasMinimaxKey } from '../_minimax.js';
+import { hasMinimaxKey, lastMinimaxError } from '../_minimax.js';
 import { buildWeekly } from '../_weekly.js';
 
 export const config = { maxDuration: 300 };
@@ -100,6 +100,7 @@ export default async function handler(req, res) {
       ok: true,
       dbVar: dbVar(),
       hasMinimaxKey: hasMinimaxKey(), // 诊断：函数能否读到 key（不暴露 key 本身）
+      llmError: lastMinimaxError(), // 非 null 说明翻译/理由这轮有调用失败（比如模型下线），别再静默
       fetched: items.length,
       ...stats,
       older,

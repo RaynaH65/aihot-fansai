@@ -3,7 +3,18 @@
 // 端点可用 MINIMAX_BASE_URL 覆盖（默认 api.minimaxi.chat；若 key 属于 minimaxi.com 平台则配成 https://api.minimaxi.com）
 const BASE = (process.env.MINIMAX_BASE_URL || 'https://api.minimaxi.chat').replace(/\/$/, '');
 const API_URL = `${BASE}/v1/text/chatcompletion_v2`;
-const MODEL = process.env.MINIMAX_MODEL || 'MiniMax-Text-01';
+// 模型会退役：2026-11 中旬 MiniMax-Text-01 下线（接口返回 status_code 2069），而这里失败是静默的，
+// 结果翻译/推荐理由/亮点/周报全停了六周没人发现。现在的做法：
+//   1) 按顺序试一串候选模型，遇到「已下线」自动换下一个，并记住能用的那个；
+//   2) 最近一次失败原因可通过 lastMinimaxError() 取到，cron 的返回里会带上，不再静默。
+// 现役模型清单：GET {BASE}/v1/models。批量任务（翻译/理由）用便宜快的 Flash，周报这类要判断力的传 model 指定。
+const CANDIDATES = [
+  process.env.MINIMAX_MODEL,
+  'MiniMax-M3.1-Flash',
+  'MiniMax-M4-Highspeed',
+  'MiniMax-M4',
+].filter(Boolean);
+export const WEEKLY_MODEL = process.env.MINIMAX_WEEKLY_MODEL || 'MiniMax-M4';
 
 // 兼容两种变量名：MINIMAX_API_KEY（标准）与 MinimaxAPIKey（Vercel 上 2026-06-27 手工添加的旧名，
 // Sensitive 变量无法改名，索性代码里都认）
@@ -11,36 +22,54 @@ const minimaxKey = () => process.env.MINIMAX_API_KEY || process.env.MinimaxAPIKe
 
 export const hasMinimaxKey = () => !!minimaxKey();
 
-// 发一轮对话，返回纯文本（失败返回 null，不抛错）
-export async function minimaxChat(prompt, { maxTokens = 4000 } = {}) {
-  if (!hasMinimaxKey()) return null;
-  try {
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        Authorization: `Bearer ${minimaxKey()}`,
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: maxTokens,
-        messages: [{ role: 'user', content: prompt }],
-      }),
-    });
-    if (!res.ok) {
-      console.error('[minimax] http', res.status);
-      return null;
-    }
-    const data = await res.json();
-    if (data?.base_resp && data.base_resp.status_code !== 0) {
-      console.error('[minimax] error:', data.base_resp.status_msg);
-      return null;
-    }
-    return data?.choices?.[0]?.message?.content || null;
-  } catch (err) {
-    console.error('[minimax] fetch error:', err?.message || err);
-    return null;
+const retired = new Set(); // 本进程内已确认下线的模型，不再重复试
+let lastError = null;
+export const lastMinimaxError = () => lastError;
+
+const STATUS_MODEL_RETIRED = 2069;
+
+async function callOnce(model, prompt, maxTokens) {
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      Authorization: `Bearer ${minimaxKey()}`,
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      messages: [{ role: 'user', content: prompt }],
+    }),
+  });
+  if (!res.ok) return { error: `http ${res.status}` };
+  const data = await res.json();
+  if (data?.base_resp && data.base_resp.status_code !== 0) {
+    return { error: `${data.base_resp.status_code} ${data.base_resp.status_msg}`, code: data.base_resp.status_code };
   }
+  const content = data?.choices?.[0]?.message?.content;
+  return content ? { content } : { error: '空响应' };
+}
+
+// 发一轮对话，返回纯文本（失败返回 null，不抛错；原因见 lastMinimaxError()）
+export async function minimaxChat(prompt, { maxTokens = 4000, model } = {}) {
+  if (!hasMinimaxKey()) return null;
+  const chain = [model, ...CANDIDATES].filter((m, i, a) => m && a.indexOf(m) === i && !retired.has(m));
+  for (const m of chain) {
+    try {
+      const r = await callOnce(m, prompt, maxTokens);
+      if (r.content) return r.content;
+      lastError = `[${m}] ${r.error}`;
+      console.error('[minimax]', lastError);
+      if (r.code === STATUS_MODEL_RETIRED) { retired.add(m); continue; } // 模型下线：换下一个
+      return null; // 其它错误（限流/余额/密钥）换模型也没用
+    } catch (err) {
+      lastError = `[${m}] ${err?.message || err}`;
+      console.error('[minimax] fetch error:', lastError);
+      return null;
+    }
+  }
+  if (!chain.length) lastError = '候选模型全部已下线，请到 /v1/models 查现役模型并设置 MINIMAX_MODEL';
+  return null;
 }
 
 // 从模型输出里剥出 JSON（容忍 ```json 代码块包裹）并解析；失败返回 null
