@@ -27,6 +27,7 @@ let lastError = null;
 export const lastMinimaxError = () => lastError;
 
 const STATUS_MODEL_RETIRED = 2069;
+const CALL_TIMEOUT_MS = 75_000;
 
 async function callOnce(model, prompt, maxTokens) {
   const res = await fetch(API_URL, {
@@ -40,6 +41,7 @@ async function callOnce(model, prompt, maxTokens) {
       max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     }),
+    signal: AbortSignal.timeout(CALL_TIMEOUT_MS), // 不设超时的话，模型端卡住会把整个 cron 拖到被平台掐掉、什么线索都留不下
   });
   if (!res.ok) return { error: `http ${res.status}` };
   const data = await res.json();
@@ -64,22 +66,27 @@ async function callOnce(model, prompt, maxTokens) {
 export async function minimaxChat(prompt, { maxTokens = 4000, model } = {}) {
   if (!hasMinimaxKey()) return null;
   const chain = [model, ...CANDIDATES].filter((m, i, a) => m && a.indexOf(m) === i && !retired.has(m));
-  for (const m of chain) {
-    try {
-      const r = await callOnce(m, prompt, maxTokens);
-      if (r.content) return r.content;
-      lastError = `[${m}] ${r.error}`;
-      console.error('[minimax]', lastError);
-      if (r.code === STATUS_MODEL_RETIRED) { retired.add(m); continue; } // 模型下线：换下一个
-      if (r.empty) continue; // 这个模型给了空正文：换下一个试试
-      return null; // 其它错误（限流/余额/密钥）换模型也没用
-    } catch (err) {
-      lastError = `[${m}] ${err?.message || err}`;
-      console.error('[minimax] fetch error:', lastError);
-      return null;
-    }
+  if (!chain.length) {
+    lastError = '候选模型全部已下线，请到 /v1/models 查现役模型并设置 MINIMAX_MODEL';
+    return null;
   }
-  if (!chain.length) lastError = '候选模型全部已下线，请到 /v1/models 查现役模型并设置 MINIMAX_MODEL';
+  const errors = []; // 这一次调用里每个模型各自的失败原因，串起来才看得出是哪一环的问题
+  for (const m of chain) {
+    const t0 = Date.now();
+    let r;
+    try {
+      r = await callOnce(m, prompt, maxTokens);
+    } catch (err) {
+      r = { error: err?.name === 'TimeoutError' ? `超时 ${CALL_TIMEOUT_MS / 1000}s` : String(err?.message || err), retry: true };
+    }
+    if (r.content) return r.content;
+    errors.push(`[${m}] ${r.error}（${Math.round((Date.now() - t0) / 1000)}s）`);
+    lastError = errors.join('；');
+    console.error('[minimax]', lastError);
+    if (r.code === STATUS_MODEL_RETIRED) { retired.add(m); continue; } // 模型下线：换下一个
+    if (r.empty || r.retry) continue; // 空正文 / 超时：换下一个模型试试
+    return null; // 其它错误（限流/余额/密钥）换模型也没用
+  }
   return null;
 }
 
