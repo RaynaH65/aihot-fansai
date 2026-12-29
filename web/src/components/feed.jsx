@@ -1,0 +1,178 @@
+import { useEffect, useState } from 'react';
+import { timeLabel, dateLabel } from '../lib/format.js';
+import { Icon, I, StarButton, CatTag, Thumb, Highlights, DupeLine } from './ui.jsx';
+
+// ============ 资讯卡片 ============
+
+export function NewsCard({ item, onOpen, dense = false }) {
+  return (
+    <article
+      onClick={() => onOpen(item)}
+      className="card-hover group cursor-pointer bg-[var(--color-card)] border border-[var(--color-line-2)] rounded-lg overflow-hidden"
+    >
+      {/* 移动端：图在上方通栏 */}
+      {item.image && (
+        <div className="sm:hidden">
+          <Thumb src={item.image} className="w-full aspect-[2/1] object-cover" />
+        </div>
+      )}
+      <div className="px-5 py-4 flex gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-3 mb-2">
+            <CatTag category={item.category} />
+            <span className="text-[11px] text-[var(--color-mute-2)] truncate">{item.source}</span>
+            <span className="flex-1" />
+            <StarButton item={item} hideUntilHover />
+          </div>
+          <h3 className="text-[15.5px] font-bold leading-snug tracking-[-0.02em] text-[var(--color-ink)] mb-1.5 group-hover:text-[var(--color-accent)] transition-colors">
+            {item.selected && <Icon d={I.spark} className="w-3.5 h-3.5 inline-block mr-1.5 -mt-0.5 text-[var(--color-signal)]" />}
+            {item.title}
+          </h3>
+          {!dense && (
+            <p className="text-[13px] text-[var(--color-mute)] leading-relaxed clamp-2 whitespace-pre-line">
+              {item.summary}
+            </p>
+          )}
+          <Highlights items={item.highlights} className="mt-2.5" />
+          {item.reason && (
+            <div className="mt-3 pl-3 border-l-2 border-[var(--color-accent-deep)] text-[12.5px] leading-relaxed text-[var(--color-ink-2)]">
+              <span className="tape text-[var(--color-accent)] mr-2">编辑判断</span>
+              {item.reason}
+            </div>
+          )}
+          {item.dupes?.length > 0 && <DupeLine dupes={item.dupes} className="mt-3" />}
+        </div>
+        {/* 桌面端：右侧缩略图 */}
+        {item.image && (
+          <div className="hidden sm:block flex-none self-start">
+            <Thumb src={item.image} className="w-[124px] h-[86px] object-cover rounded-lg border border-[var(--color-line-2)]" />
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export function TimelineItem({ item, isLast, onOpen }) {
+  return (
+    <div className="flex gap-0 sm:gap-5 relative">
+      {/* 时间轨（桌面端） */}
+      <div className="hidden sm:flex flex-none w-14 flex-col items-end pt-4">
+        <span className="tape text-[var(--color-mute-2)] tabular-nums !tracking-[0.08em]">{timeLabel(item.publishedAt)}</span>
+      </div>
+      <div className="hidden sm:flex flex-none w-3 flex-col items-center">
+        <div className={`w-[7px] h-[7px] rounded-full mt-[19px] z-10 ${item.selected ? 'bg-[var(--color-signal)]' : 'bg-[var(--color-accent-deep)]'}`} />
+        {!isLast && <div className="w-px flex-1 bg-[var(--color-line-2)] mt-1.5" />}
+      </div>
+      <div className="flex-1 min-w-0 pb-4">
+        <NewsCard item={item} onOpen={onOpen} />
+      </div>
+    </div>
+  );
+}
+
+export function DateDivider({ k, count, collapsed, onToggle }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className="w-full flex items-center gap-3 mb-3 mt-1 sm:pl-[68px] py-1.5 select-none cursor-pointer group"
+    >
+      <Icon d={I.chev} className={`w-3.5 h-3.5 flex-none text-[var(--color-mute-2)] transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+      <span className="text-[15px] subhead text-[var(--color-ink)]">{dateLabel(k)}</span>
+      <span className="tape text-[var(--color-mute-2)]">{k.replaceAll('-', '.')}</span>
+      <span className="flex-1 h-px bg-[var(--color-line-2)] group-hover:bg-[var(--color-line)] transition-colors" />
+      <span className="tape text-[var(--color-mute-2)]">{count} 条</span>
+    </button>
+  );
+}
+
+// ============ 当前热点（上游全网多信源） ============
+
+// 与「同一事件折叠」不是一回事：折叠只在我们自己抓到的条目里合并；
+// 这里是上游 300+ 信源的多源热度排行，看的是外面正在热什么。
+export function HotTopics() {
+  const [topics, setTopics] = useState(null);
+  const [open, setOpen] = useState(null);
+  // 窄屏默认只露前 5 条（10 条全铺开会占满首屏，把资讯流挤到屏幕外）；宽屏分两栏，10 条全显示
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/hot-topics')
+      .then((r) => r.json())
+      .then((d) => !cancelled && setTopics(d.topics || []))
+      .catch(() => !cancelled && setTopics([]));
+    return () => { cancelled = true; };
+  }, []);
+
+  if (!topics || topics.length === 0) return null;
+  const half = Math.ceil(topics.length / 2);
+  const FOLD = 5;
+  return (
+    // 整块渐变（蓝→青→薄荷）：信息流一路平铺时靠它切一刀，也是全站唯一的大面积渐变
+    <section className="panel-invert mb-8 rounded-xl overflow-hidden anim-rise">
+      <div className="flex items-baseline gap-3 px-5 sm:px-6 pt-5 pb-4">
+        <h2 className="subhead text-[19px] leading-none">当前热点</h2>
+        <span className="tape">全网多信源同时报道 · AI HOT</span>
+      </div>
+      {/* xl 起两栏、按列填充（01–05 在左，06–10 在右），高度减半 */}
+      <ul className="xl:grid xl:grid-cols-2 xl:grid-flow-col" style={{ gridTemplateRows: `repeat(${half}, auto)` }}>
+        {topics.map((t, i) => {
+          const isOpen = open === i;
+          return (
+            <li
+              key={t.id}
+              style={{ borderColor: 'var(--invert-line)' }}
+              className={`border-t min-w-0 ${i >= half ? 'xl:border-l' : ''} ${i >= FOLD && !expanded ? 'hidden xl:block' : ''}`}
+            >
+              <div className="flex items-baseline gap-4 px-5 sm:px-6 py-3">
+                <span
+                  className="figure text-[22px] leading-none w-7 flex-none tabular-nums"
+                  style={{ color: 'var(--invert-figure)', opacity: i < 3 ? 1 : 0.55 }}
+                >
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                <a
+                  href={t.permalink || t.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 min-w-0 text-[15px] font-medium leading-snug tracking-[-0.01em] hover:underline underline-offset-4 decoration-1"
+                >
+                  {t.title}
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setOpen(isOpen ? null : i)}
+                  className="flex-none tape inline-flex items-center gap-1 hover:opacity-100 transition-opacity"
+                  style={{ opacity: 0.65 }}
+                  title="查看信源"
+                >
+                  {t.sourceCount} 个信源
+                  <Icon d={I.chev} className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                </button>
+              </div>
+              {isOpen && (
+                <div className="px-5 sm:px-6 pb-4 pl-[60px] flex flex-wrap gap-x-3 gap-y-1">
+                  {t.sourceNames.map((n) => (
+                    <span key={n} className="text-[11.5px]" style={{ color: 'var(--invert-mute)' }}>{n}</span>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {topics.length > FOLD && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          style={{ borderColor: 'var(--invert-line)' }}
+          className="xl:hidden w-full border-t px-5 sm:px-6 py-2.5 tape inline-flex items-center justify-center gap-1.5 opacity-75 hover:opacity-100 transition-opacity"
+        >
+          {expanded ? '收起' : `展开全部 ${topics.length} 条`}
+          <Icon d={I.chev} className={`w-3 h-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </button>
+      )}
+    </section>
+  );
+}
