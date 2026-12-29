@@ -1,5 +1,5 @@
 // aihot-fansai 本地代理（仅本地开发用，线上由 web/api/[...path].js 接管）
-// /api/* → aihot.virxact.com/api/public/*，注入 UA + CORS + 60s 缓存
+// /api/* → aihot.news/api/public/*，注入 UA + CORS + 60s 缓存
 // /api/items 合并 HuggingFace Daily Papers + arXiv RSS
 // /api/social 社媒声量（查 Neon）；/api/cron/* 手动触发囤货/社媒抓取
 // 配了 DATABASE_URL 时：囤货 + 富化（MINIMAX_API_KEY）+ 历史搜索，与线上行为一致

@@ -1,6 +1,6 @@
 # aihot-fansai
 
-仿 [aihot.virxact.com](https://aihot.virxact.com) 的 FansAI 内部 AI 资讯聚合。复用 aihot 公开 API，三部分：
+仿 [aihot.news](https://aihot.news) 的 FansAI 内部 AI 资讯聚合。复用 aihot 公开 API，三部分：
 
 ```
 aihot-fansai/
@@ -49,4 +49,4 @@ cp skill/SKILL.md ~/.claude/skills/aihot-fansai/
 
 ## 数据源 & 合规
 
-全部内容来自 https://aihot.virxact.com 公开 API，每条卡片附原文链接。footer 标注了数据来源。
+全部内容来自 https://aihot.news 公开 API，每条卡片附原文链接。footer 标注了数据来源。

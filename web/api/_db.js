@@ -178,7 +178,8 @@ function rowToItem(r) {
     summary: r.summary_zh || r.summary,
     source: r.source,
     category: r.category,
-    permalink: r.permalink,
+    // 库里的旧条目存的是搬家前的域名（已不可解析），出库时改写到新站
+    permalink: r.permalink ? r.permalink.replace('://aihot.virxact.com/', '://aihot.news/') : r.permalink,
     publishedAt: r.published_at ? new Date(r.published_at).toISOString() : null,
     score: r.score,
     selected: r.selected,

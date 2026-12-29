@@ -1,4 +1,4 @@
-// Vercel Serverless Function: /api/* → aihot.virxact.com/api/v1/*（2026-07-30 迁移，见 _upstream.js）
+// Vercel Serverless Function: /api/* → aihot.news/api/v1/*（2026-07-30 迁移，见 _upstream.js）
 // - 合并 HuggingFace Daily Papers + arXiv RSS（见 _feed.js）
 // - 富化：翻译(MiniMax)/推荐理由/亮点/配图 —— 请求路径只查库应用（零 LLM 时延），
 //   缺的在响应后台补齐（waitUntil），下一次访问就有

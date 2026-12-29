@@ -12,7 +12,10 @@
 //
 // 注意：v1 明确不提供按 id 取单篇正文的端点，也不允许抓网页绕过正文门禁 —— 不要加这类调用。
 
-const BASE = 'https://aihot.virxact.com';
+// 2026-12：上游从 aihot.virxact.com 搬到 aihot.news（旧子域名解析直接没了），接口路径与字段不变。
+// 新站合同（https://aihot.news/llms.txt）：必须带 Accept-Encoding（否则 406）；
+// 每 IP 每小时合计 150 次，超了停 1 小时 —— 所以下面的 ETag/s-maxage 缓存不能去掉。
+const BASE = 'https://aihot.news';
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 aihot-fansai/1.0.0';
 
@@ -40,7 +43,7 @@ export async function getV1(path, { params, minTtlMs = 60_000 } = {}) {
     return { ok: true, status: 200, data: cached.body, fromCache: true };
   }
 
-  const headers = { 'User-Agent': UA, Accept: 'application/json' };
+  const headers = { 'User-Agent': UA, Accept: 'application/json', 'Accept-Encoding': 'gzip, br' };
   if (cached?.etag) headers['If-None-Match'] = cached.etag;
 
   // 上游整体不可达（DNS 没了 / 连接超时）：不抛异常，有旧缓存用旧缓存，没有就返回 ok:false，
