@@ -37,5 +37,6 @@ export async function buildMergedItems(params) {
     (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
   );
   const take = parseInt(params.get('take') || '50', 10);
-  return { status, parsed, items: merged.slice(0, take) };
+  // upstreamDown：aihot 没给出数据（不可达 / 5xx）。此时 items 里只有论文源，调用方应从自有库补位。
+  return { status, parsed, items: merged.slice(0, take), upstreamDown: status !== 200 };
 }

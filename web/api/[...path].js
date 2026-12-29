@@ -7,11 +7,11 @@
 // - /api/weekly：FansAI 自建周报（六个重点方向 + 社媒声量，见 _weekly.js）
 // - 配了 DATABASE_URL 时，把抓到的条目囤进 Neon，并让搜索跨全部历史
 import { buildMergedItems } from './_feed.js';
-import { dbEnabled, searchItems, searchTopicItems, getItemByUrl, querySocialPosts, socialStatus } from './_db.js';
+import { dbEnabled, recentItems, searchItems, searchTopicItems, getItemByUrl, querySocialPosts, socialStatus } from './_db.js';
 import { topicByKey, topicUpstreamQuery } from './_topics.js';
 import { clusterItems } from './_cluster.js';
 import { readStories } from './_stories.js';
-import { fetchHotTopics, fetchDaily, fetchDailyArchive } from './_upstream.js';
+import { fetchItems, fetchHotTopics, fetchDaily, fetchDailyArchive } from './_upstream.js';
 import { readWeekly } from './_weekly.js';
 import { applyStoredEnrichment, enrichInBackground, hideUntranslatedFreshPapers } from './_enrich.js';
 
@@ -157,9 +157,23 @@ export default async function handler(req, res) {
       // 库里暂时没有 → 落到下面的实时合并（冷启动友好）
     }
 
+    // 上游不可达时的兜底：从自有库取最近的条目。近 7 天窗口里太少（上游断了几天）就放开时间限制，
+    // 宁可给旧内容也不给空白页。
+    const stockFromDb = async () => {
+      if (!dbEnabled()) return [];
+      const opts = {
+        mode: params.get('mode') === 'all' ? 'all' : 'selected',
+        category: categoryParam || null,
+        take: Math.min(parseInt(params.get('take') || '50', 10) || 50, 100),
+      };
+      let rows = await recentItems({ ...opts, since: params.get('since') });
+      if (rows.length < 10) rows = await recentItems({ ...opts, since: null });
+      return rows;
+    };
+
     // 2) 默认动态：实时合并 aihot + HF + arXiv，附加库内富化数据，缺的后台补。
     if (shouldMerge) {
-      const { status, parsed, items: rawItems } = await buildMergedItems(params);
+      const { status, parsed, items: rawItems, upstreamDown } = await buildMergedItems(params);
 
       let items = rawItems;
       if (dbEnabled()) {
@@ -170,6 +184,18 @@ export default async function handler(req, res) {
         enrichInBackground(rawItems, enrichMap);
       }
 
+      if (upstreamDown) {
+        // 论文源（HF/arXiv）还活着，和库存合在一起按时间排
+        const stock = await stockFromDb();
+        const seen = new Set(stock.map((i) => i.url));
+        const take = parseInt(params.get('take') || '50', 10) || 50;
+        items = [...stock, ...items.filter((i) => !seen.has(i.url))]
+          .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
+          .slice(0, take);
+        parsed.upstreamDown = true;
+        parsed.hasNext = false;
+      }
+
       // 同一事件的多家报道折叠成一张主卡（见 _cluster.js）
       items = clusterItems(hideUntranslatedFreshPapers(items));
       parsed.items = items;
@@ -178,7 +204,29 @@ export default async function handler(req, res) {
       res.setHeader('content-type', 'application/json; charset=utf-8');
       res.setHeader('x-sources-merged', 'hf,arxiv');
       res.setHeader('x-db', dbEnabled() ? 'on' : 'off');
-      return res.status(status).send(JSON.stringify(parsed));
+      if (upstreamDown) res.setHeader('x-source', dbEnabled() ? 'neon-fallback' : 'papers-only');
+      return res.status(upstreamDown ? 200 : status).send(JSON.stringify(parsed));
+    }
+
+    // 2.5) 带分类（非论文）或翻页游标的资讯：只走上游，不混论文源。
+    //      （之前这类请求会掉到下面的 404，分类标签页一直是空的。）
+    if (isItems) {
+      const { status, parsed } = await fetchItems(params);
+      const upstreamDown = status !== 200;
+      let items = parsed.items || [];
+      if (upstreamDown) {
+        items = await stockFromDb();
+        parsed.upstreamDown = true;
+        parsed.hasNext = false;
+      } else if (dbEnabled()) {
+        items = (await applyStoredEnrichment(items)).items;
+      }
+      items = clusterItems(items);
+      parsed.items = items;
+      parsed.count = items.length;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      if (upstreamDown) res.setHeader('x-source', dbEnabled() ? 'neon-fallback' : 'papers-only');
+      return res.status(200).send(JSON.stringify(parsed));
     }
 
     // 3) 其它路径：不再盲透传到上游。旧的 /api/public/* 12/31 停服，

@@ -43,7 +43,16 @@ export async function getV1(path, { params, minTtlMs = 60_000 } = {}) {
   const headers = { 'User-Agent': UA, Accept: 'application/json' };
   if (cached?.etag) headers['If-None-Match'] = cached.etag;
 
-  const res = await fetch(url, { headers });
+  // 上游整体不可达（DNS 没了 / 连接超时）：不抛异常，有旧缓存用旧缓存，没有就返回 ok:false，
+  // 由调用方降级到自有库（2026-12 上游子域名解析消失过一次，当时整站 502 变空白页）。
+  let res;
+  try {
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+  } catch (err) {
+    if (cached) return { ok: true, status: 200, data: cached.body, fromCache: true };
+    const why = String(err?.cause?.code || err?.cause || err?.message || err).slice(0, 120);
+    return { ok: false, status: 502, data: { detail: `上游 AI HOT 连不上（${why}）` }, unreachable: true };
+  }
 
   if (res.status === 304 && cached) {
     cached.ts = Date.now();

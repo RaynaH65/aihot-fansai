@@ -201,6 +201,27 @@ export async function getItemByUrl(url) {
   return rows.length ? rowToItem(rows[0]) : null;
 }
 
+// 库内最近的条目 —— 上游不可达时给首页信息流兜底用（口径尽量贴近上游的 mode/category/since）。
+export async function recentItems({ mode = 'selected', category = null, since = null, take = 50 } = {}) {
+  if (!sql) return [];
+  await ensureSchema();
+  const selectedOnly = mode !== 'all';
+  const cat = category || null;
+  const sinceTs = since ? new Date(since) : null;
+  const rows = await sql`
+    select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
+           published_at, score, selected, reason, highlights, image
+    from items
+    where published_at is not null
+      and (${selectedOnly}::boolean is false or selected is true)
+      and (${cat}::text is null or category = ${cat})
+      and (${sinceTs}::timestamptz is null or published_at >= ${sinceTs})
+    order by published_at desc
+    limit ${take}
+  `;
+  return rows.map(rowToItem);
+}
+
 // 跨全部历史的关键词搜索（标题或摘要命中）。
 // q 支持用 "|" 分隔多个关键词做 OR。正则规则见 buildTermRegex（ASCII 整词、* 前缀、中文子串）。
 // 返回与前端一致的条目结构。

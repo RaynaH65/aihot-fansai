@@ -1542,9 +1542,13 @@ export default function App() {
     setError(null);
     setData(null);
     fetch(url)
-      .then((r) => r.json())
+      // 非 2xx 不能当正常数据用：502 的 body 里没有 items，会被渲染成一张空白页
+      .then((r) => r.json().catch(() => ({})).then((d) => {
+        if (!r.ok) throw new Error(d.error === 'no_report' ? '这一期日报还没有' : d.detail || d.error || `接口返回 ${r.status}`);
+        return d;
+      }))
       .then((d) => !cancelled && setData(d))
-      .catch((e) => !cancelled && setError(String(e)))
+      .catch((e) => !cancelled && setError(e?.message || String(e)))
       .finally(() => !cancelled && setLoading(false));
     return () => { cancelled = true; };
   }, [url]);
@@ -1751,6 +1755,15 @@ export default function App() {
 
               {!loading && !error && data && Array.isArray(data.items) && (
                 <div>
+                  {data.upstreamDown && (
+                    <div className="mb-5 rounded-xl border border-[var(--color-line)] bg-[var(--color-bg-2)]/60 px-4 py-3 text-sm text-[var(--color-mute)]">
+                      <span className="tape text-[var(--color-danger)] mr-2">UPSTREAM DOWN</span>
+                      上游 AI HOT 暂时连不上，新资讯进不来。
+                      {items.length > 0
+                        ? ' 以下是自有库的存档加实时论文源，恢复后自动更新。'
+                        : ' 自有库里也没有符合条件的存档。'}
+                    </div>
+                  )}
                   {items.length === 0 && (
                     <Empty>
                       暂无内容
