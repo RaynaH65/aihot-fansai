@@ -11,7 +11,7 @@
 //
 // 没配凭证的平台自动跳过，不报错。所有平台结果都要过 matchesTopic（搜索是模糊匹配）和
 // keywordBlocked 黑名单；入库后 MiniMax 翻译+审核二次把关（cron 里跑）。
-import { TOPICS, matchesTopic } from './_topics.js';
+import { TOPICS, matchesTopic, hnRelevant } from './_topics.js';
 import { keywordBlocked } from './_moderation.js';
 import { upsertSocialPosts } from './_db.js';
 
@@ -74,7 +74,7 @@ async function scrapeHackerNews(topic, { days, perTopic }) {
       if (!h?.objectID || !h.title) continue;
       const body = stripHtml(h.story_text).slice(0, 800);
       const text = [h.title, body].filter(Boolean).join('\n');
-      if (!matchesTopic(topic, text)) continue;
+      if (!hnRelevant(topic, text)) continue; // 泛技术社区，门槛比其它平台高（见 hnRelevant）
       if (keywordBlocked(text, h.author)) continue;
       const publishedAt = h.created_at ? new Date(h.created_at) : null;
       if (!publishedAt || isNaN(publishedAt.getTime())) continue;

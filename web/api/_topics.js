@@ -198,6 +198,20 @@ export function matchesTopic(topic, text) {
   return matchRegex(topic).test(text);
 }
 
+// Hacker News 是泛技术社区：光命中 music / game / video 这类专题词远远不够（会收进普通的音乐工具、
+// 游戏引擎帖）。再加一道门槛 —— 正文必须提到 AI，或者点名了该专题的具体产品/概念（Suno、Sora、world model…）。
+const AI_RE = /\bA\.?I\b|artificial intelligence|\bLLMs?\b|\bGPT|generative|gen-?ai|diffusion|neural|machine learning|deep learning|text-to-|人工智能|大模型|生成式/i;
+export function hnRelevant(topic, text) {
+  if (!matchesTopic(topic, text)) return false;
+  if (AI_RE.test(text)) return true;
+  // 搜索词里不含 "AI" 的那些就是产品名/专有概念（Suno、Udio、Sora、world model…）
+  const names = (topic.redditTerms || [])
+    .flatMap((t) => String(t).split(/\s+OR\s+/))
+    .map((t) => t.replace(/"/g, '').trim())
+    .filter((t) => t && !/\bAI\b/i.test(t));
+  return names.some((n) => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text));
+}
+
 // 精选模式下论文的「FansAI 兴趣域」—— AI 原生内容相关方向才进精选（全部模式不受限）。
 // 也是「内容模型」专题收论文的口径（见 paperFocus）。
 // 英文词全部加 \b 词边界（否则 sing 会命中 using、story 命中 history 之类的子串）。

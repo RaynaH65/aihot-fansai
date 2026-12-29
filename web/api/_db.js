@@ -2,7 +2,7 @@
 // 没配 DATABASE_URL 时全部退化为 no-op，站点行为跟以前完全一样。
 import { neon } from '@neondatabase/serverless';
 import { keywordBlocked } from './_moderation.js';
-import { matchesTopic, topicByKey, topicKeysFor, buildTermRegex, PAPER_INTEREST_PG } from './_topics.js';
+import { matchesTopic, hnRelevant, topicByKey, topicKeysFor, buildTermRegex, PAPER_INTEREST_PG } from './_topics.js';
 
 // Vercel 的 Neon / Postgres 集成可能用不同的变量名注入连接串，挨个认一遍。
 const CANDIDATES = [
@@ -456,6 +456,11 @@ export async function querySocialPosts({ topic, platform, q, sort = 'heat', days
     if (r.platform === 'x') {
       const t = topicByKey(r.topic);
       if (t && !matchesTopic(t, `${r.text_content || ''} ${r.text_zh || ''}`)) return false;
+    }
+    // HN 同理：门槛收紧前入库的存量也按现在的口径过一遍
+    if (r.platform === 'hn') {
+      const t = topicByKey(r.topic);
+      if (t && !hnRelevant(t, r.text_content || '')) return false;
     }
     return true;
   });
