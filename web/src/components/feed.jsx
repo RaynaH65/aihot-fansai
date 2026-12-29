@@ -169,15 +169,19 @@ export function HotTopics() {
         <h2 className="subhead text-[19px] leading-none">当前热点</h2>
         <span className="tape">全网多信源同时报道 · AI HOT</span>
       </div>
-      {/* xl 起两栏、按列填充（01–05 在左，06–10 在右），高度减半 */}
-      <ul className="xl:grid xl:grid-cols-2 xl:grid-flow-col" style={{ gridTemplateRows: `repeat(${half}, auto)` }}>
-        {topics.map((t, i) => {
+      {/* xl 起两栏（01–05 在左，06–10 在右），高度减半。两栏是各自独立的列表：
+          展开某条的事件脉络只撑高它所在的那一栏，不会在另一栏对应位置留出一块空白 */}
+      <div className="xl:grid xl:grid-cols-2 xl:items-start">
+      {[topics.slice(0, half), topics.slice(half)].map((col, c) => (
+      <ul key={c} className={c ? 'xl:border-l' : ''} style={{ borderColor: 'var(--invert-line)' }}>
+        {col.map((t, k) => {
+          const i = c * half + k;
           const isOpen = open === i;
           return (
             <li
               key={t.id}
               style={{ borderColor: 'var(--invert-line)' }}
-              className={`border-t min-w-0 ${i >= half ? 'xl:border-l' : ''} ${i >= FOLD && !expanded ? 'hidden xl:block' : ''}`}
+              className={`border-t min-w-0 ${i >= FOLD && !expanded ? 'hidden xl:block' : ''}`}
             >
               <div className="flex items-baseline gap-4 px-5 sm:px-6 py-3">
                 <span
@@ -210,6 +214,8 @@ export function HotTopics() {
           );
         })}
       </ul>
+      ))}
+      </div>
       {topics.length > FOLD && (
         <button
           type="button"
