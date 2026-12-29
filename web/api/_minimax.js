@@ -14,7 +14,9 @@ const CANDIDATES = [
   'MiniMax-M4-Highspeed',
   'MiniMax-M4',
 ].filter(Boolean);
-export const WEEKLY_MODEL = process.env.MINIMAX_WEEKLY_MODEL || 'MiniMax-M4';
+// 周报实测（约 1.3 万字提示词）：M3.1-Flash 约 42s，M4 约 123s —— 现役模型都会先推理再输出。
+// 周报搭在 300s 上限的 cron 里，默认用 Flash；想要 M4 的质量可设 MINIMAX_WEEKLY_MODEL，并只用 ?weekly=only 单独跑。
+export const WEEKLY_MODEL = process.env.MINIMAX_WEEKLY_MODEL || 'MiniMax-M3.1-Flash';
 
 // 兼容两种变量名：MINIMAX_API_KEY（标准）与 MinimaxAPIKey（Vercel 上 2026-06-27 手工添加的旧名，
 // Sensitive 变量无法改名，索性代码里都认）
@@ -29,7 +31,7 @@ export const lastMinimaxError = () => lastError;
 const STATUS_MODEL_RETIRED = 2069;
 const CALL_TIMEOUT_MS = 75_000;
 
-async function callOnce(model, prompt, maxTokens) {
+async function callOnce(model, prompt, maxTokens, timeoutMs) {
   const res = await fetch(API_URL, {
     method: 'POST',
     headers: {
@@ -41,7 +43,7 @@ async function callOnce(model, prompt, maxTokens) {
       max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     }),
-    signal: AbortSignal.timeout(CALL_TIMEOUT_MS), // 不设超时的话，模型端卡住会把整个 cron 拖到被平台掐掉、什么线索都留不下
+    signal: AbortSignal.timeout(timeoutMs), // 不设超时的话，模型端卡住会把整个 cron 拖到被平台掐掉、什么线索都留不下
   });
   if (!res.ok) return { error: `http ${res.status}` };
   const data = await res.json();
@@ -63,7 +65,8 @@ async function callOnce(model, prompt, maxTokens) {
 }
 
 // 发一轮对话，返回纯文本（失败返回 null，不抛错；原因见 lastMinimaxError()）
-export async function minimaxChat(prompt, { maxTokens = 4000, model } = {}) {
+// timeoutMs：单个模型的等待上限；budgetMs：整次调用（含换模型重试）的总时间预算，超了就不再换下一个
+export async function minimaxChat(prompt, { maxTokens = 4000, model, timeoutMs = CALL_TIMEOUT_MS, budgetMs = 240_000 } = {}) {
   if (!hasMinimaxKey()) return null;
   const chain = [model, ...CANDIDATES].filter((m, i, a) => m && a.indexOf(m) === i && !retired.has(m));
   if (!chain.length) {
@@ -71,13 +74,15 @@ export async function minimaxChat(prompt, { maxTokens = 4000, model } = {}) {
     return null;
   }
   const errors = []; // 这一次调用里每个模型各自的失败原因，串起来才看得出是哪一环的问题
+  const started = Date.now();
   for (const m of chain) {
     const t0 = Date.now();
+    if (errors.length && t0 - started + timeoutMs > budgetMs) break; // 剩余预算不够再等一个模型
     let r;
     try {
-      r = await callOnce(m, prompt, maxTokens);
+      r = await callOnce(m, prompt, maxTokens, timeoutMs);
     } catch (err) {
-      r = { error: err?.name === 'TimeoutError' ? `超时 ${CALL_TIMEOUT_MS / 1000}s` : String(err?.message || err), retry: true };
+      r = { error: err?.name === 'TimeoutError' ? `超时 ${timeoutMs / 1000}s` : String(err?.message || err), retry: true };
     }
     if (r.content) return r.content;
     errors.push(`[${m}] ${r.error}（${Math.round((Date.now() - t0) / 1000)}s）`);
