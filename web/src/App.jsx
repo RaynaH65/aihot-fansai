@@ -45,6 +45,7 @@ const CAT_META = {
 function isoSinceDaysAgo(days) {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() - days);
+  d.setUTCMinutes(0, 0, 0); // 取整到小时：同一小时内所有人的请求地址相同，才能命中接口的边缘缓存
   return d.toISOString().slice(0, 19) + 'Z';
 }
 function toBeijing(iso) {

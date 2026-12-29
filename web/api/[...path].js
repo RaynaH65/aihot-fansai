@@ -23,6 +23,12 @@ const CORS = {
 
 const isoDaysAgo = (d) => new Date(Date.now() - d * 86400_000).toISOString();
 
+// 边缘缓存：让 Vercel CDN 把同一地址的响应留 N 秒，期间的访问不进函数、也就不打上游。
+// 上游限流是每 IP 每小时 150 次（超了停 1 小时），函数实例一多、进程内 ETag 缓存就各管各的，得靠这层兜住。
+// stale-while-revalidate：过期后先给旧的、后台再刷新，访客不用等。
+const edgeCache = (res, seconds) =>
+  res.setHeader('Cache-Control', `public, max-age=0, s-maxage=${seconds}, stale-while-revalidate=600`);
+
 export default async function handler(req, res) {
   for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v);
   if (req.method === 'OPTIONS') return res.status(204).end();
@@ -41,7 +47,9 @@ export default async function handler(req, res) {
     // 0.0) 当前热点：上游全网多信源同时报道的事件排行（v1 hot-topics，s-maxage 300s）
     if (subPath === 'hot-topics') {
       res.setHeader('content-type', 'application/json; charset=utf-8');
-      return res.status(200).send(JSON.stringify(await fetchHotTopics()));
+      const hot = await fetchHotTopics();
+      if (hot.topics?.length) edgeCache(res, 300); // 取不到时不缓存，上游一恢复就能看到
+      return res.status(200).send(JSON.stringify(hot));
     }
 
     // 0.05) 日报：/api/daily（最新）、/api/daily?date=YYYY-MM-DD（某期）、/api/dailies（往期索引）
@@ -54,11 +62,14 @@ export default async function handler(req, res) {
       const { report, error, status } = await fetchDaily(date);
       res.setHeader('content-type', 'application/json; charset=utf-8');
       if (!report) return res.status(status === 404 ? 404 : 502).send(JSON.stringify({ error: error || 'no_report' }));
+      edgeCache(res, date ? 3600 : 300); // 往期日报不会再变，缓存久一点
       return res.status(200).send(JSON.stringify(report));
     }
     if (subPath === 'dailies') {
       res.setHeader('content-type', 'application/json; charset=utf-8');
-      return res.status(200).send(JSON.stringify(await fetchDailyArchive(parseInt(params.get('limit') || '30', 10))));
+      const archive = await fetchDailyArchive(parseInt(params.get('limit') || '30', 10));
+      if (archive.entries?.length) edgeCache(res, 600);
+      return res.status(200).send(JSON.stringify(archive));
     }
 
     // 0.06) FansAI 周报（自建，非上游）：/api/weekly 最新，?week=YYYY-Www 指定期
@@ -126,6 +137,7 @@ export default async function handler(req, res) {
           if (rows.length > 0) {
             res.setHeader('content-type', 'application/json; charset=utf-8');
             res.setHeader('x-source', 'neon-topic');
+            edgeCache(res, 300); // 专题只读自有库，库一天才进一次货
             return res
               .status(200)
               .send(JSON.stringify({ count: rows.length, items: rows, hasNext: false }));
@@ -205,6 +217,7 @@ export default async function handler(req, res) {
       res.setHeader('x-sources-merged', 'hf,arxiv');
       res.setHeader('x-db', dbEnabled() ? 'on' : 'off');
       if (upstreamDown) res.setHeader('x-source', dbEnabled() ? 'neon-fallback' : 'papers-only');
+      edgeCache(res, upstreamDown ? 30 : 120); // 上游断开时缓存短一点，恢复后尽快切回实时
       return res.status(upstreamDown ? 200 : status).send(JSON.stringify(parsed));
     }
 
@@ -226,6 +239,7 @@ export default async function handler(req, res) {
       parsed.count = items.length;
       res.setHeader('content-type', 'application/json; charset=utf-8');
       if (upstreamDown) res.setHeader('x-source', dbEnabled() ? 'neon-fallback' : 'papers-only');
+      edgeCache(res, upstreamDown ? 30 : 120);
       return res.status(200).send(JSON.stringify(parsed));
     }
 
