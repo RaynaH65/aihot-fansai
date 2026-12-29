@@ -11,7 +11,7 @@ import { dbEnabled, recentItems, searchItems, searchTopicItems, getItemByUrl, qu
 import { topicByKey, topicUpstreamQuery } from './_topics.js';
 import { clusterItems } from './_cluster.js';
 import { readStories } from './_stories.js';
-import { fetchItems, fetchHotTopics, fetchDaily, fetchDailyArchive } from './_upstream.js';
+import { fetchItems, fetchHotTopics, fetchStory, fetchDaily, fetchDailyArchive } from './_upstream.js';
 import { readWeekly } from './_weekly.js';
 import { applyStoredEnrichment, enrichInBackground, hideUntranslatedFreshPapers } from './_enrich.js';
 
@@ -50,6 +50,19 @@ export default async function handler(req, res) {
       const hot = await fetchHotTopics();
       if (hot.topics?.length) edgeCache(res, 300); // 取不到时不缓存，上游一恢复就能看到
       return res.status(200).send(JSON.stringify(hot));
+    }
+
+    // 0.02) 事件脉络：/api/story?id=<hot-topics 给的 storyId> —— 综述 + 各家报道时间线
+    if (subPath === 'story') {
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      const id = (params.get('id') || '').trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        return res.status(400).send(JSON.stringify({ error: 'bad_id' }));
+      }
+      const { story, error, status } = await fetchStory(id);
+      if (!story) return res.status(status === 404 ? 404 : 502).send(JSON.stringify({ error: error || 'no_story' }));
+      edgeCache(res, 300);
+      return res.status(200).send(JSON.stringify({ story }));
     }
 
     // 0.05) 日报：/api/daily（最新）、/api/daily?date=YYYY-MM-DD（某期）、/api/dailies（往期索引）
@@ -250,7 +263,7 @@ export default async function handler(req, res) {
       JSON.stringify({
         error: 'not_found',
         path: `/api/${subPath}`,
-        available: ['/api/items', '/api/item', '/api/hot-topics', '/api/daily', '/api/dailies', '/api/weekly', '/api/social'],
+        available: ['/api/items', '/api/item', '/api/hot-topics', '/api/story', '/api/daily', '/api/dailies', '/api/weekly', '/api/social'],
       })
     );
   } catch (err) {

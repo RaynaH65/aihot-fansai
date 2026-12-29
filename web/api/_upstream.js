@@ -187,11 +187,45 @@ export async function fetchHotTopics() {
       source: t.source?.name || null,
       url: t.links?.original || null,
       permalink: t.links?.aihot || null,
+      storyId: t.storyPublicId || null, // 事件脉络的 id，只能来自这里（上游要求不要猜）
+      storyUrl: t.links?.story || null,
       sourceCount: t.sourceCount ?? 0,
       signalCount: t.signalCount ?? 0,
       sourceNames: t.sourceNames || [],
       latestAt: t.latestAt || null,
     })),
+  };
+}
+
+// 事件脉络：一个热点事件的 AI 综述 + 各家报道时间线。publicId 只来自 hot-topics 的 storyPublicId。
+export async function fetchStory(publicId) {
+  const r = await getV1(`/api/v1/stories/${publicId}`, { minTtlMs: 120_000 });
+  if (!r.ok) return { story: null, error: r.data?.detail || `upstream ${r.status}`, status: r.status };
+  const s = r.data.story || {};
+  return {
+    status: 200,
+    story: {
+      id: s.publicId,
+      title: s.title,
+      latest: s.latest || null,
+      digest: s.digest || null,
+      digestUpdatedAt: s.digestUpdatedAt || null,
+      firstReportAt: s.firstReportAt || null,
+      latestAt: s.latestAt || null,
+      sourceCount: s.sourceCount ?? 0,
+      reportCount: s.reportCount ?? 0,
+      permalink: s.links?.aihot || null,
+      reports: (s.reports || []).map((p) => ({
+        id: p.id,
+        title: p.title,
+        summary: p.summary || '',
+        source: p.source?.name || null,
+        firstParty: !!p.source?.firstParty,
+        publishedAt: p.publishedAt,
+        url: p.links?.original || null,
+        permalink: p.links?.aihot || null,
+      })),
+    },
   };
 }
 

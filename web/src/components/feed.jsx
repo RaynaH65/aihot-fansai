@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { timeLabel, dateLabel } from '../lib/format.js';
+import { timeLabel, dateLabel, relTime } from '../lib/format.js';
 import { Icon, I, StarButton, CatTag, Thumb, Highlights, DupeLine } from './ui.jsx';
 
 // ============ 资讯卡片 ============
@@ -87,6 +87,60 @@ export function DateDivider({ k, count, collapsed, onToggle }) {
   );
 }
 
+// 热点展开后的「事件脉络」：上游给这件事写的综述 + 各家报道的时间线。
+// 取不到（没有 storyId / 接口失败）就退回只列信源名，和以前一样。
+function StoryPanel({ topic }) {
+  const [story, setStory] = useState(topic.storyId ? 'loading' : null);
+  useEffect(() => {
+    if (!topic.storyId) return;
+    let cancelled = false;
+    fetch(`/api/story?id=${topic.storyId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => !cancelled && setStory(d?.story || null))
+      .catch(() => !cancelled && setStory(null));
+    return () => { cancelled = true; };
+  }, [topic.storyId]);
+
+  const mute = { color: 'var(--invert-mute)' };
+  if (story === 'loading') {
+    return <div className="px-5 sm:px-6 pb-4 pl-[60px] tape" style={mute}>读取事件脉络…</div>;
+  }
+  if (!story) {
+    return (
+      <div className="px-5 sm:px-6 pb-4 pl-[60px] flex flex-wrap gap-x-3 gap-y-1">
+        {topic.sourceNames.map((n) => (
+          <span key={n} className="text-[11.5px]" style={mute}>{n}</span>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="px-5 sm:px-6 pb-5 pl-[60px] space-y-3">
+      {story.digest && <p className="text-[13.5px] leading-relaxed">{story.digest}</p>}
+      {story.reports.length > 0 && (
+        <ol className="space-y-1.5">
+          {story.reports.map((r) => (
+            <li key={r.id} className="flex items-baseline gap-2.5 text-[12.5px] leading-snug">
+              <span className="flex-none w-[58px] font-mono text-[10.5px] tabular-nums" style={mute}>{relTime(r.publishedAt)}</span>
+              <span className="min-w-0">
+                <a href={r.url || r.permalink} target="_blank" rel="noreferrer" className="hover:underline underline-offset-4 decoration-1">
+                  {r.title}
+                </a>
+                <span className="ml-2 text-[11px]" style={mute}>{r.source}{r.firstParty ? ' · 当事方' : ''}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {story.permalink && (
+        <a href={story.permalink} target="_blank" rel="noreferrer" className="tape inline-flex items-center gap-1 opacity-75 hover:opacity-100 transition-opacity">
+          在 AIHOT 看完整脉络 ↗
+        </a>
+      )}
+    </div>
+  );
+}
+
 // ============ 当前热点（上游全网多信源） ============
 
 // 与「同一事件折叠」不是一回事：折叠只在我们自己抓到的条目里合并；
@@ -145,19 +199,13 @@ export function HotTopics() {
                   onClick={() => setOpen(isOpen ? null : i)}
                   className="flex-none tape inline-flex items-center gap-1 hover:opacity-100 transition-opacity"
                   style={{ opacity: 0.65 }}
-                  title="查看信源"
+                  title="展开事件脉络"
                 >
                   {t.sourceCount} 个信源
                   <Icon d={I.chev} className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                 </button>
               </div>
-              {isOpen && (
-                <div className="px-5 sm:px-6 pb-4 pl-[60px] flex flex-wrap gap-x-3 gap-y-1">
-                  {t.sourceNames.map((n) => (
-                    <span key={n} className="text-[11.5px]" style={{ color: 'var(--invert-mute)' }}>{n}</span>
-                  ))}
-                </div>
-              )}
+              {isOpen && <StoryPanel topic={t} />}
             </li>
           );
         })}
