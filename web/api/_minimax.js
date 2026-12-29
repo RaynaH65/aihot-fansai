@@ -14,8 +14,7 @@ const CANDIDATES = [
   'MiniMax-M4-Highspeed',
   'MiniMax-M4',
 ].filter(Boolean);
-// 周报实测（约 1.3 万字提示词）：M3.1-Flash 约 42s，M4 约 123s —— 现役模型都会先推理再输出。
-// 周报搭在 300s 上限的 cron 里，默认用 Flash；想要 M4 的质量可设 MINIMAX_WEEKLY_MODEL，并只用 ?weekly=only 单独跑。
+// 周报搭在 300s 上限的 cron 里，默认用 Flash（effort=low 下约 20s）；想换模型可设 MINIMAX_WEEKLY_MODEL。
 export const WEEKLY_MODEL = process.env.MINIMAX_WEEKLY_MODEL || 'MiniMax-M3.1-Flash';
 
 // 兼容两种变量名：MINIMAX_API_KEY（标准）与 MinimaxAPIKey（Vercel 上 2026-06-27 手工添加的旧名，
@@ -30,8 +29,10 @@ export const lastMinimaxError = () => lastError;
 
 const STATUS_MODEL_RETIRED = 2069;
 const CALL_TIMEOUT_MS = 75_000;
+const STATUS_INVALID_PARAMS = 2013;
+const DEFAULT_EFFORT = process.env.MINIMAX_REASONING_EFFORT || 'low';
 
-async function callOnce(model, prompt, maxTokens, timeoutMs) {
+async function callOnce(model, prompt, maxTokens, timeoutMs, effort) {
   const res = await fetch(API_URL, {
     method: 'POST',
     headers: {
@@ -41,6 +42,7 @@ async function callOnce(model, prompt, maxTokens, timeoutMs) {
     body: JSON.stringify({
       model,
       max_tokens: maxTokens,
+      ...(effort ? { reasoning_effort: effort } : {}),
       messages: [{ role: 'user', content: prompt }],
     }),
     signal: AbortSignal.timeout(timeoutMs), // 不设超时的话，模型端卡住会把整个 cron 拖到被平台掐掉、什么线索都留不下
@@ -65,8 +67,11 @@ async function callOnce(model, prompt, maxTokens, timeoutMs) {
 }
 
 // 发一轮对话，返回纯文本（失败返回 null，不抛错；原因见 lastMinimaxError()）
+// effort：推理强度。现役模型都是「自适应推理」且关不掉，默认强度下会想很久 ——
+//   实测同一份周报提示词（约 1.3 万字）：默认强度 Flash 推理 2 万 token / 152s，经常把 max_tokens 用光只剩空正文；
+//   effort=low 推理 1700 token / 20s，输出同样合格。所以默认 low，既快又省。
 // timeoutMs：单个模型的等待上限；budgetMs：整次调用（含换模型重试）的总时间预算，超了就不再换下一个
-export async function minimaxChat(prompt, { maxTokens = 4000, model, timeoutMs = CALL_TIMEOUT_MS, budgetMs = 240_000 } = {}) {
+export async function minimaxChat(prompt, { maxTokens = 4000, model, timeoutMs = CALL_TIMEOUT_MS, budgetMs = 240_000, effort = DEFAULT_EFFORT } = {}) {
   if (!hasMinimaxKey()) return null;
   const chain = [model, ...CANDIDATES].filter((m, i, a) => m && a.indexOf(m) === i && !retired.has(m));
   if (!chain.length) {
@@ -80,7 +85,7 @@ export async function minimaxChat(prompt, { maxTokens = 4000, model, timeoutMs =
     if (errors.length && t0 - started + timeoutMs > budgetMs) break; // 剩余预算不够再等一个模型
     let r;
     try {
-      r = await callOnce(m, prompt, maxTokens, timeoutMs);
+      r = await callOnce(m, prompt, maxTokens, timeoutMs, effort);
     } catch (err) {
       r = { error: err?.name === 'TimeoutError' ? `超时 ${timeoutMs / 1000}s` : String(err?.message || err), retry: true };
     }
@@ -89,7 +94,7 @@ export async function minimaxChat(prompt, { maxTokens = 4000, model, timeoutMs =
     lastError = errors.join('；');
     console.error('[minimax]', lastError);
     if (r.code === STATUS_MODEL_RETIRED) { retired.add(m); continue; } // 模型下线：换下一个
-    if (r.empty || r.retry) continue; // 空正文 / 超时：换下一个模型试试
+    if (r.empty || r.retry || r.code === STATUS_INVALID_PARAMS) continue; // 空正文 / 超时 / 该模型不认某个参数：换下一个模型试试
     return null; // 其它错误（限流/余额/密钥）换模型也没用
   }
   return null;

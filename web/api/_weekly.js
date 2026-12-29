@@ -116,8 +116,8 @@ ${JSON.stringify(payload, null, 1)}
 
 只输出 JSON，不要 markdown 代码块，不要解释。`;
 
-  // 推理模型的思考也算在 max_tokens 里（实测一期周报思考 5000–9000 token），给足余量，免得正文被截断成半截 JSON
-  const raw = await minimaxChat(prompt, { maxTokens: 16000, model: WEEKLY_MODEL, timeoutMs: 170_000, budgetMs: 200_000 });
+  // 推理模型的思考也算在 max_tokens 里，给足余量，免得正文被截断成半截 JSON（推理强度见 _minimax.js 的 effort）
+  const raw = await minimaxChat(prompt, { maxTokens: 16000, model: WEEKLY_MODEL, timeoutMs: 120_000, budgetMs: 240_000 });
   const parsed = parseModelJson(raw);
   if (!parsed || !Array.isArray(parsed.sections)) {
     return { ok: false, week: key, reason: raw ? 'minimax 输出解析失败' : `minimax 调用失败：${lastMinimaxError() || '未知'}` };
