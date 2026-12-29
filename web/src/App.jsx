@@ -489,6 +489,8 @@ function DateDivider({ k, count, collapsed, onToggle }) {
 function HotTopics() {
   const [topics, setTopics] = useState(null);
   const [open, setOpen] = useState(null);
+  // 窄屏默认只露前 5 条（10 条全铺开会占满首屏，把资讯流挤到屏幕外）；宽屏分两栏，10 条全显示
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     let cancelled = false;
     fetch('/api/hot-topics')
@@ -499,6 +501,8 @@ function HotTopics() {
   }, []);
 
   if (!topics || topics.length === 0) return null;
+  const half = Math.ceil(topics.length / 2);
+  const FOLD = 5;
   return (
     // 整块渐变（蓝→青→薄荷）：信息流一路平铺时靠它切一刀，也是全站唯一的大面积渐变
     <section className="panel-invert mb-8 rounded-xl overflow-hidden anim-rise">
@@ -506,11 +510,16 @@ function HotTopics() {
         <h2 className="subhead text-[19px] leading-none">当前热点</h2>
         <span className="tape">全网多信源同时报道 · AI HOT</span>
       </div>
-      <ul>
+      {/* xl 起两栏、按列填充（01–05 在左，06–10 在右），高度减半 */}
+      <ul className="xl:grid xl:grid-cols-2 xl:grid-flow-col" style={{ gridTemplateRows: `repeat(${half}, auto)` }}>
         {topics.map((t, i) => {
           const isOpen = open === i;
           return (
-            <li key={t.id} style={{ borderColor: 'var(--invert-line)' }} className="border-t">
+            <li
+              key={t.id}
+              style={{ borderColor: 'var(--invert-line)' }}
+              className={`border-t min-w-0 ${i >= half ? 'xl:border-l' : ''} ${i >= FOLD && !expanded ? 'hidden xl:block' : ''}`}
+            >
               <div className="flex items-baseline gap-4 px-5 sm:px-6 py-3">
                 <span
                   className="figure text-[22px] leading-none w-7 flex-none tabular-nums"
@@ -548,6 +557,17 @@ function HotTopics() {
           );
         })}
       </ul>
+      {topics.length > FOLD && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          style={{ borderColor: 'var(--invert-line)' }}
+          className="xl:hidden w-full border-t px-5 sm:px-6 py-2.5 tape inline-flex items-center justify-center gap-1.5 opacity-75 hover:opacity-100 transition-opacity"
+        >
+          {expanded ? '收起' : `展开全部 ${topics.length} 条`}
+          <Icon d={I.chev} className={`w-3 h-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </button>
+      )}
     </section>
   );
 }
