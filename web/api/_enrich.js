@@ -39,7 +39,7 @@ let inflight = false; // 同实例内防并发重复富化（多个请求同时�
 
 // items：原始（未富化）条目；enrichMap：applyStoredEnrichment 查到的库内数据。
 // light 模式（请求路径后台）限制单次工作量，cron 模式全量补齐。
-export async function enrichMissingAndPersist(items, enrichMap = {}, { light = false } = {}) {
+export async function enrichMissingAndPersist(items, enrichMap = {}, { light = false, imageCap } = {}) {
   if (!dbEnabled() || !items.length) return { translated: 0, insights: 0, images: 0 };
   if (light && inflight) return { translated: 0, insights: 0, images: 0, skipped: true };
   inflight = true;
@@ -101,7 +101,7 @@ export async function enrichMissingAndPersist(items, enrichMap = {}, { light = f
     const ownSet = new Set(withOwn.map((i) => i.url));
     const toFetch = needImg.filter((i) => !ownSet.has(i.url));
     if (toFetch.length) {
-      const imgMap = await fetchImagesFor(toFetch, { cap: light ? 8 : 25 });
+      const imgMap = await fetchImagesFor(toFetch, { cap: imageCap ?? (light ? 8 : 25) });
       for (const [url, img] of Object.entries(imgMap)) {
         enrich[url] = { ...(enrich[url] || {}), image: img };
         if (img) stats.images++;

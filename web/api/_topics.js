@@ -179,6 +179,21 @@ export function buildTermRegex(terms) {
   return parts.join('|');
 }
 
+// 专题资讯的相关性门槛。SQL 那层是「标题或摘要里出现过专题词」，太松 ——
+// 实测各专题有三到五成是摘要里顺带提了一句的噪音（「AI 漫画」里的 DeepSeek 榜单、「AI 视频」里的 Hinton 访谈）。
+// 这里收紧为：标题命中，或摘要里至少提到两次。paperFocus 专题整体收进来的论文不受此限。
+// 想恢复旧口径：环境变量 TOPIC_STRICT=0。
+const termReCache = new Map();
+export function topicRelevant(topic, item) {
+  if (process.env.TOPIC_STRICT === '0') return true;
+  if (topic.paperFocus && item.category === 'paper') return true;
+  let src = termReCache.get(topic.key);
+  if (!src) termReCache.set(topic.key, (src = buildTermRegex(topic.terms)));
+  if (!src) return true;
+  if (new RegExp(src, 'i').test(`${item.title || ''} ${item.title_en || ''}`)) return true;
+  return ((item.summary || '').match(new RegExp(src, 'gi')) || []).length >= 2;
+}
+
 // 相关性后置过滤：Reddit/YouTube/X 的站内搜索都是模糊匹配（X 连作者昵称都命中），
 // 只保留标题/正文确实命中专题词的结果。ASCII 词走整词匹配，避免 dance 命中 abundance。
 const matchReCache = new Map();

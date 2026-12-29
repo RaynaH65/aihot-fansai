@@ -81,7 +81,7 @@ export default async function handler(req, res) {
       if (targets.length) {
         const bMap = {};
         for (const o of targets) bMap[o.url] = o._enrich;
-        backfill = await enrichMissingAndPersist(targets, bMap);
+        backfill = await enrichMissingAndPersist(targets, bMap, { imageCap: 60 });
         backfill.scanned = targets.length;
       }
     } catch (e) {

@@ -2,7 +2,7 @@
 // 没配 DATABASE_URL 时全部退化为 no-op，站点行为跟以前完全一样。
 import { neon } from '@neondatabase/serverless';
 import { keywordBlocked } from './_moderation.js';
-import { matchesTopic, hnRelevant, topicByKey, topicKeysFor, buildTermRegex, PAPER_INTEREST_PG } from './_topics.js';
+import { matchesTopic, hnRelevant, topicRelevant, topicByKey, topicKeysFor, buildTermRegex, PAPER_INTEREST_PG } from './_topics.js';
 
 // Vercel 的 Neon / Postgres 集成可能用不同的变量名注入连接串，挨个认一遍。
 const CANDIDATES = [
@@ -259,7 +259,7 @@ export async function searchTopicItems(topic, take = 120) {
            or (category = 'paper' and (title ~* ${PAPER_INTEREST_PG} or summary ~* ${PAPER_INTEREST_PG}
                                        or title_zh ~* ${PAPER_INTEREST_PG} or summary_zh ~* ${PAPER_INTEREST_PG}))
         order by published_at desc
-        limit ${take}
+        limit ${take * 2}
       `
     : await sql`
         select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
@@ -267,9 +267,10 @@ export async function searchTopicItems(topic, take = 120) {
         from items
         where title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
         order by published_at desc
-        limit ${take}
+        limit ${take * 2}
       `;
-  return rows.map(rowToItem);
+  // 多取一倍再过相关性门槛（见 topicRelevant）
+  return rows.map(rowToItem).filter((it) => topicRelevant(topic, it)).slice(0, take);
 }
 
 // 某个专题在指定时间段内的条目（周报用）。词表口径与 searchTopicItems 一致。
@@ -287,7 +288,7 @@ export async function searchTopicItemsInRange(topic, start, end, take = 60) {
           and (title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
                or (category = 'paper' and (title ~* ${PAPER_INTEREST_PG} or summary ~* ${PAPER_INTEREST_PG}
                                            or title_zh ~* ${PAPER_INTEREST_PG} or summary_zh ~* ${PAPER_INTEREST_PG})))
-        order by published_at desc limit ${take}
+        order by published_at desc limit ${take * 2}
       `
     : await sql`
         select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
@@ -295,9 +296,10 @@ export async function searchTopicItemsInRange(topic, start, end, take = 60) {
         from items
         where published_at >= ${start} and published_at < ${end}
           and (title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex})
-        order by published_at desc limit ${take}
+        order by published_at desc limit ${take * 2}
       `;
-  return rows.map(rowToItem);
+  // 多取一倍再过相关性门槛（见 topicRelevant）
+  return rows.map(rowToItem).filter((it) => topicRelevant(topic, it)).slice(0, take);
 }
 
 // ---------- FansAI 周报 ----------
@@ -347,7 +349,10 @@ export async function getBackfillItems(limit = 40) {
        or highlights is null
        or reason is null
        or image is null
-    order by published_at desc
+    -- 先补文字（翻译/理由/亮点），再补配图：配图每轮抓得少，缺图的条目成千上万，
+    -- 不分先后的话它们会一直占着队列，缺理由的旧条目永远排不上
+    order by ((title_zh is null and title ~ '[A-Za-z]{4}') or highlights is null or reason is null) desc,
+             published_at desc
     limit ${limit}
   `;
   return rows.map((r) => ({
