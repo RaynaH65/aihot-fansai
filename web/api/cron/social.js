@@ -1,13 +1,14 @@
-// Vercel Cron 定时抓社媒声量：X / Reddit / YouTube / Instagram 四平台 ×
+// Vercel Cron 定时抓社媒声量：Hacker News / Reddit / YouTube（均为免费官方接口，见 _social.js）×
 // 6 个重点专题近 7 天的高互动帖 → 安全过滤（黄赌毒/营销引流）→ 写入 Neon →
 // MiniMax 批量「翻译 + 审核 + 热度点判断」→ 热点聚类（数据仍在算，前端「今日热点」板块已下线）。
 // 由 vercel.json 的 crons 触发；也可手动访问：
 //   /api/cron/social            全流程
 //   /api/cron/social?moderate=1 只跑翻译审核（清存量）
 //   /api/cron/social?stories=1  只重算热点聚类
-// 需要环境变量 APIFY_TOKEN；SOCIAL_PLATFORMS 可裁剪平台（默认 x,reddit,youtube,instagram）。
+// HN 免密钥；Reddit 需 REDDIT_CLIENT_ID/SECRET，YouTube 需 YOUTUBE_API_KEY，没配的平台自动跳过。
+// SOCIAL_PLATFORMS 可裁剪平台（默认 hn,reddit,youtube）。
 import { dbEnabled, getUnprocessedSocial, saveSocialModeration } from '../_db.js';
-import { runSocialScrape, hasApifyToken } from '../_social.js';
+import { runSocialScrape } from '../_social.js';
 import { translateAndModerate, MOD_VERSION } from '../_moderation.js';
 import { rebuildStories } from '../_stories.js';
 import { hasMinimaxKey } from '../_minimax.js';
@@ -40,9 +41,6 @@ export default async function handler(req, res) {
 
     let scrape = null;
     if (!onlyModerate) {
-      if (!hasApifyToken()) {
-        return res.status(200).json({ ok: false, reason: 'APIFY_TOKEN 未配置（Vercel 环境变量里加上后 redeploy）' });
-      }
       scrape = await runSocialScrape({ days, maxItems });
     }
 

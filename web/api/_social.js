@@ -1,268 +1,261 @@
-// 社媒声量抓取：X / Reddit / YouTube / Instagram 四平台，按平台顺序、专题并行。
-// 需要环境变量 APIFY_TOKEN；缺失时返回 {ok:false}，不报错。
+// 社媒声量抓取：Hacker News / Reddit / YouTube 三个免费数据源，按平台顺序、专题并行。
 //
-// 实测约束（2026-07）：
-// - X (apidojo/tweet-scraper)：不支持 "(A OR B)" 括号与 "-filter:"，用 `词 min_faves:N since:日期`；
-//   Top 排序必须加 since:，否则返回全时段；多 term 共享 maxItems 会导致排后的 term 饿死 → 每专题独立 run
-// - Reddit (harshmaur/reddit-scraper)：站内搜索模糊匹配严重（会混进无关热帖）→ matchesTopic 后置过滤；
-//   includeNSFW=false 源头排除 + over18 双保险
-// - YouTube (streamers/youtube-scraper)：同样需要 matchesTopic 后置过滤；isAgeRestricted 排除
-// - Instagram (apify/instagram-hashtag-scraper)：官方 actor，按 hashtag 抓，无时间过滤 → 查询层按时间截
-// - 所有平台再过 keywordBlocked 黑名单；入库后 MiniMax 翻译+审核二次把关（cron 里跑）
+// 2026-12 改版：原先走 Apify（X / Reddit / YouTube / Instagram），订阅 2026-09 到期后整条链路是空的。
+// 现在全部换成官方的免费接口，不再依赖 Apify。X 和 Instagram 没有免费方案，放弃。
+//
+//   Hacker News  Algolia 搜索接口，免密钥，开箱即用
+//   Reddit       官方 OAuth（匿名访问 .json 会被 403）。需要 REDDIT_CLIENT_ID + REDDIT_CLIENT_SECRET
+//                （reddit.com/prefs/apps 建一个 script 类型应用，免费）
+//   YouTube      Data API v3。需要 YOUTUBE_API_KEY（Google Cloud 控制台开通，免费额度每天 10000 单位；
+//                一次 search 100 单位，我们一轮约 14 次搜索 ≈ 1400 单位）
+//
+// 没配凭证的平台自动跳过，不报错。所有平台结果都要过 matchesTopic（搜索是模糊匹配）和
+// keywordBlocked 黑名单；入库后 MiniMax 翻译+审核二次把关（cron 里跑）。
 import { TOPICS, matchesTopic } from './_topics.js';
 import { keywordBlocked } from './_moderation.js';
 import { upsertSocialPosts } from './_db.js';
 
-export const hasApifyToken = () => !!process.env.APIFY_TOKEN;
+const UA = 'fansai-intel/1.0 (internal research reader)';
 
-const runSyncUrl = (actor) =>
-  `https://api.apify.com/v2/acts/${actor}/run-sync-get-dataset-items?token=${process.env.APIFY_TOKEN}&format=json&timeout=120`;
-
-async function callActor(actor, input, timeoutMs = 150_000) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+async function getJson(url, { headers = {}, timeoutMs = 15_000, ...init } = {}) {
   try {
-    const res = await fetch(runSyncUrl(actor), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) {
-      const detail = (await res.text()).slice(0, 200);
-      return { error: `apify http ${res.status}: ${detail}` };
-    }
-    const raw = await res.json();
-    return Array.isArray(raw) ? { items: raw } : { error: 'unexpected apify response' };
+    const res = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return { error: `http ${res.status}: ${(await res.text()).slice(0, 160)}` };
+    return { data: await res.json() };
   } catch (err) {
     return { error: String(err?.message || err) };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-function sinceDate(days) {
-  return new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
-}
+const stripHtml = (s) =>
+  String(s || '')
+    .replace(/<p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x2F;/g, '/')
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&')
+    .trim();
 
-// ---------- 各平台 scraper：topic → 规整后的帖子数组 ----------
+// 搜索词去掉引号、OR 拆开：三个平台的搜索语法各不相同，统一喂最朴素的短语，相关性靠 matchesTopic 兜
+const plainQueries = (terms) => [
+  ...new Set(
+    (terms || [])
+      .flatMap((t) => String(t).split(/\s+OR\s+/))
+      .map((t) => t.replace(/"/g, '').trim())
+      .filter(Boolean)
+  ),
+];
 
-const X_ACTOR = 'apidojo~tweet-scraper';
-export function topicSearchTerms(topic, days = 7) {
-  const since = sinceDate(days);
-  return topic.xTerms.map((x) => `${x} min_faves:${topic.minFaves} since:${since}`);
-}
+// ---------- Hacker News（免密钥） ----------
 
-function pickTweetMedia(t) {
-  const media = t?.extendedEntities?.media || t?.entities?.media || [];
-  const out = [];
-  for (const m of media.slice(0, 4)) {
-    if (!m) continue;
-    if (m.type === 'video' || m.type === 'animated_gif') {
-      const variants = (m.video_info?.variants || [])
-        .filter((v) => v.content_type === 'video/mp4' && v.url)
-        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-      out.push({ type: 'video', preview: m.media_url_https || null, url: variants[0]?.url || null });
-    } else if (m.media_url_https) {
-      out.push({ type: 'photo', preview: m.media_url_https, url: m.media_url_https });
+export const hasHackerNews = () => true;
+
+async function scrapeHackerNews(topic, { days, perTopic }) {
+  const since = Math.floor(Date.now() / 1000) - days * 86400;
+  // HN 没有专门的搜索词配置，复用 Reddit 那套英文词（HN 基本没有中文内容）
+  const queries = plainQueries(topic.hnQueries || topic.redditTerms).filter((q) => /^[\x00-\x7f]+$/.test(q));
+  const per = Math.max(5, Math.ceil(perTopic / Math.max(queries.length, 1)));
+  const posts = [];
+  const errors = [];
+  for (const q of queries) {
+    const qs = new URLSearchParams({
+      query: q,
+      tags: 'story',
+      numericFilters: `created_at_i>${since},points>2`,
+      hitsPerPage: String(per),
+    });
+    // search = 按相关性+热度排（search_by_date 是纯时间序，会捞到一堆 1 分帖）
+    const { data, error } = await getJson(`https://hn.algolia.com/api/v1/search?${qs}`);
+    if (error) { errors.push(error); continue; }
+    for (const h of data.hits || []) {
+      if (!h?.objectID || !h.title) continue;
+      const body = stripHtml(h.story_text).slice(0, 800);
+      const text = [h.title, body].filter(Boolean).join('\n');
+      if (!matchesTopic(topic, text)) continue;
+      if (keywordBlocked(text, h.author)) continue;
+      const publishedAt = h.created_at ? new Date(h.created_at) : null;
+      if (!publishedAt || isNaN(publishedAt.getTime())) continue;
+      posts.push({
+        id: `hn-${h.objectID}`,
+        topic: topic.key,
+        platform: 'hn',
+        url: `https://news.ycombinator.com/item?id=${h.objectID}`, // 讨论页；外链放在正文末尾
+        authorName: h.author || null,
+        authorHandle: null,
+        authorAvatar: null,
+        authorFollowers: null,
+        text: [text, h.url ? `🔗 ${h.url}` : ''].filter(Boolean).join('\n').slice(0, 2000),
+        lang: 'en',
+        publishedAt: publishedAt.toISOString(),
+        likes: h.points ?? 0,
+        reposts: 0,
+        replies: h.num_comments ?? 0,
+        views: 0,
+        bookmarks: 0,
+        media: null,
+      });
     }
   }
-  return out.length ? out : null;
-}
-
-async function scrapeX(topic, { days, perTopic }) {
-  const { items, error } = await callActor(X_ACTOR, {
-    searchTerms: topicSearchTerms(topic, days),
-    sort: 'Top',
-    maxItems: perTopic,
-    includeSearchTerms: true,
-  });
-  if (error) return { error };
-  const posts = [];
-  for (const t of items) {
-    if (!t || t.noResults || !t.id || !t.url) continue;
-    if (t.possiblySensitive || t.author?.possiblySensitive) continue; // X 官方敏感标记
-    const text = (t.fullText || t.text || '').slice(0, 2000);
-    // X 搜索会命中作者昵称（比如用户名叫 SORA 的生活帖混进 AI 视频）——正文必须真含专题词
-    if (!matchesTopic(topic, text)) continue;
-    if (keywordBlocked(text, t.author?.name, t.author?.userName)) continue;
-    const publishedAt = t.createdAt ? new Date(t.createdAt) : null;
-    if (!publishedAt || isNaN(publishedAt.getTime())) continue;
-    posts.push({
-      id: `x-${t.id}`,
-      topic: topic.key,
-      platform: 'x',
-      url: t.url || t.twitterUrl,
-      authorName: t.author?.name || null,
-      authorHandle: t.author?.userName || null,
-      authorAvatar: t.author?.profilePicture?.replace('_normal.', '_bigger.') || null,
-      authorFollowers: t.author?.followers ?? null,
-      text,
-      lang: t.lang || null,
-      publishedAt: publishedAt.toISOString(),
-      likes: t.likeCount ?? 0,
-      reposts: t.retweetCount ?? 0,
-      replies: t.replyCount ?? 0,
-      views: t.viewCount ?? 0,
-      bookmarks: t.bookmarkCount ?? 0,
-      media: pickTweetMedia(t),
-    });
-  }
+  if (!posts.length && errors.length) return { error: errors[0] };
   return { posts };
 }
 
-const REDDIT_ACTOR = 'harshmaur~reddit-scraper';
+// ---------- Reddit（官方 OAuth，应用级凭证） ----------
+
+export const hasReddit = () => !!(process.env.REDDIT_CLIENT_ID && process.env.REDDIT_CLIENT_SECRET);
+
+let redditToken = null; // { token, exp }
+async function getRedditToken() {
+  if (redditToken && Date.now() < redditToken.exp) return { token: redditToken.token };
+  const basic = Buffer.from(`${process.env.REDDIT_CLIENT_ID}:${process.env.REDDIT_CLIENT_SECRET}`).toString('base64');
+  const { data, error } = await getJson('https://www.reddit.com/api/v1/access_token', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${basic}`, 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=client_credentials',
+  });
+  if (error || !data?.access_token) return { error: `reddit token: ${error || JSON.stringify(data).slice(0, 120)}` };
+  redditToken = { token: data.access_token, exp: Date.now() + Math.max((data.expires_in || 3600) - 120, 60) * 1000 };
+  return { token: redditToken.token };
+}
+
 async function scrapeReddit(topic, { perTopic }) {
-  const { items, error } = await callActor(REDDIT_ACTOR, {
-    searchTerms: topic.redditTerms,
-    searchPosts: true,
-    searchComments: false,
-    searchSort: 'top',
-    searchTime: 'week',
-    includeNSFW: false,
-    crawlCommentsPerPost: false,
-    maxPostsCount: perTopic,
-  });
-  if (error) return { error };
+  const { token, error: tokenError } = await getRedditToken();
+  if (tokenError) return { error: tokenError };
+  const per = Math.max(5, Math.ceil(perTopic / Math.max(topic.redditTerms.length, 1)));
   const posts = [];
-  for (const r of items) {
-    if (!r || r.dataType !== 'post' || !r.id || !r.postUrl) continue;
-    if (r.over18) continue;
-    const text = [r.title, (r.body || '').slice(0, 800)].filter(Boolean).join('\n');
-    if (!matchesTopic(topic, text)) continue; // reddit 搜索模糊，只留真命中的
-    if (keywordBlocked(text, r.authorName, r.communityName)) continue;
-    const publishedAt = r.createdAt ? new Date(r.createdAt) : null;
-    if (!publishedAt || isNaN(publishedAt.getTime())) continue;
-    const media = [];
-    if (r.videoUrl || r.media?.reddit_video?.fallback_url) {
-      media.push({ type: 'video', preview: r.thumbnail || null, url: r.videoUrl || r.media.reddit_video.fallback_url });
-    } else if (Array.isArray(r.images) && r.images[0]) {
-      media.push({ type: 'photo', preview: r.images[0], url: r.images[0] });
-    } else if (r.thumbnail && /^https?:/.test(r.thumbnail)) {
-      media.push({ type: 'photo', preview: r.thumbnail, url: r.thumbnail });
+  const errors = [];
+  for (const q of topic.redditTerms) {
+    const qs = new URLSearchParams({ q, sort: 'top', t: 'week', type: 'link', limit: String(Math.min(per, 50)), include_over_18: 'off', raw_json: '1' });
+    const { data, error } = await getJson(`https://oauth.reddit.com/search?${qs}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (error) { errors.push(error); continue; }
+    for (const child of data?.data?.children || []) {
+      const r = child?.data;
+      if (!r?.id || !r.permalink || r.over_18) continue;
+      const text = [r.title, (r.selftext || '').slice(0, 800)].filter(Boolean).join('\n');
+      if (!matchesTopic(topic, text)) continue; // reddit 搜索模糊，只留真命中的
+      if (keywordBlocked(text, r.author, r.subreddit)) continue;
+      const publishedAt = r.created_utc ? new Date(r.created_utc * 1000) : null;
+      if (!publishedAt || isNaN(publishedAt.getTime())) continue;
+      const media = [];
+      const video = r.media?.reddit_video?.fallback_url || r.secure_media?.reddit_video?.fallback_url;
+      const preview = r.preview?.images?.[0]?.source?.url || null;
+      if (video) media.push({ type: 'video', preview, url: video });
+      else if (preview) media.push({ type: 'photo', preview, url: preview });
+      posts.push({
+        id: `rd-${r.id}`,
+        topic: topic.key,
+        platform: 'reddit',
+        url: `https://www.reddit.com${r.permalink}`,
+        authorName: r.author || null,
+        authorHandle: r.subreddit_name_prefixed || (r.subreddit ? `r/${r.subreddit}` : null), // reddit 用社区名当第二行
+        authorAvatar: null,
+        authorFollowers: r.subreddit_subscribers ?? null,
+        text: text.slice(0, 2000),
+        lang: null,
+        publishedAt: publishedAt.toISOString(),
+        likes: r.ups ?? r.score ?? 0,
+        reposts: r.num_crossposts ?? 0,
+        replies: r.num_comments ?? 0,
+        views: 0,
+        bookmarks: 0,
+        media: media.length ? media : null,
+      });
     }
-    posts.push({
-      id: `rd-${r.id}`,
-      topic: topic.key,
-      platform: 'reddit',
-      url: r.postUrl,
-      authorName: r.authorName || null,
-      authorHandle: r.communityName || null, // reddit 用社区名当第二行
-      authorAvatar: null,
-      authorFollowers: r.subredditSubscribers ?? null,
-      text: text.slice(0, 2000),
-      lang: null,
-      publishedAt: publishedAt.toISOString(),
-      likes: r.upVotes ?? r.score ?? 0,
-      reposts: r.numCrossposts ?? 0,
-      replies: r.commentsCount ?? 0,
-      views: 0,
-      bookmarks: 0,
-      media: media.length ? media : null,
-    });
   }
+  if (!posts.length && errors.length) return { error: errors[0] };
   return { posts };
 }
 
-const YT_ACTOR = 'streamers~youtube-scraper';
-async function scrapeYouTube(topic, { perTopic }) {
-  const { items, error } = await callActor(YT_ACTOR, {
-    searchQueries: topic.ytQueries,
-    maxResults: Math.max(5, Math.ceil(perTopic / topic.ytQueries.length)),
-    maxResultsShorts: 0,
-    sortingOrder: 'relevance',
-    dateFilter: 'week',
-  });
-  if (error) return { error };
-  const posts = [];
-  for (const v of items) {
-    if (!v || v.type !== 'video' || !v.id || !v.url) continue;
-    if (v.isAgeRestricted) continue;
-    const text = [v.title, (v.text || '').slice(0, 300)].filter(Boolean).join('\n');
-    if (!matchesTopic(topic, text)) continue;
-    if (keywordBlocked(text, v.channelName)) continue;
-    const publishedAt = v.date ? new Date(v.date) : null;
-    if (!publishedAt || isNaN(publishedAt.getTime())) continue;
-    posts.push({
-      id: `yt-${v.id}`,
-      topic: topic.key,
-      platform: 'youtube',
-      url: v.url,
-      authorName: v.channelName || null,
-      authorHandle: v.channelUsername || null,
-      authorAvatar: v.channelAvatarUrl || null,
-      authorFollowers: v.numberOfSubscribers ?? null,
-      text: [v.title, `⏱ ${v.duration || ''}`].filter(Boolean).join('\n'),
-      lang: null,
-      publishedAt: publishedAt.toISOString(),
-      likes: v.likes ?? 0,
-      reposts: 0,
-      replies: v.commentsCount ?? 0,
-      views: v.viewCount ?? 0,
-      bookmarks: 0,
-      media: v.thumbnailUrl ? [{ type: 'link-video', preview: v.thumbnailUrl, url: v.url }] : null,
-    });
+// ---------- YouTube（Data API v3） ----------
+
+export const hasYouTube = () => !!process.env.YOUTUBE_API_KEY;
+
+async function scrapeYouTube(topic, { days, perTopic }) {
+  const key = process.env.YOUTUBE_API_KEY;
+  const publishedAfter = new Date(Date.now() - days * 86400_000).toISOString();
+  const per = Math.min(25, Math.max(5, Math.ceil(perTopic / Math.max(topic.ytQueries.length, 1))));
+  const ids = new Set();
+  const errors = [];
+  for (const q of topic.ytQueries) {
+    const qs = new URLSearchParams({ part: 'id', q, type: 'video', order: 'viewCount', publishedAfter, maxResults: String(per), safeSearch: 'strict', key });
+    const { data, error } = await getJson(`https://www.googleapis.com/youtube/v3/search?${qs}`);
+    if (error) { errors.push(error); continue; }
+    for (const it of data?.items || []) if (it?.id?.videoId) ids.add(it.id.videoId);
   }
+  if (!ids.size) return errors.length ? { error: errors[0] } : { posts: [] };
+
+  // search 不带播放量，再用 videos.list 批量补（1 单位/次，一次最多 50 个）
+  const posts = [];
+  const all = [...ids];
+  for (let i = 0; i < all.length; i += 50) {
+    const qs = new URLSearchParams({ part: 'snippet,statistics,contentDetails', id: all.slice(i, i + 50).join(','), key });
+    const { data, error } = await getJson(`https://www.googleapis.com/youtube/v3/videos?${qs}`);
+    if (error) { errors.push(error); continue; }
+    for (const v of data?.items || []) {
+      const sn = v.snippet || {};
+      if (v.contentDetails?.contentRating?.ytRating === 'ytAgeRestricted') continue;
+      const text = [sn.title, (sn.description || '').slice(0, 300)].filter(Boolean).join('\n');
+      if (!matchesTopic(topic, text)) continue;
+      if (keywordBlocked(text, sn.channelTitle)) continue;
+      const publishedAt = sn.publishedAt ? new Date(sn.publishedAt) : null;
+      if (!publishedAt || isNaN(publishedAt.getTime())) continue;
+      const thumb = sn.thumbnails?.high?.url || sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url || null;
+      const url = `https://www.youtube.com/watch?v=${v.id}`;
+      posts.push({
+        id: `yt-${v.id}`,
+        topic: topic.key,
+        platform: 'youtube',
+        url,
+        authorName: sn.channelTitle || null,
+        authorHandle: null,
+        authorAvatar: null,
+        authorFollowers: null,
+        text: sn.title || '',
+        lang: sn.defaultAudioLanguage || sn.defaultLanguage || null,
+        publishedAt: publishedAt.toISOString(),
+        likes: Number(v.statistics?.likeCount) || 0,
+        reposts: 0,
+        replies: Number(v.statistics?.commentCount) || 0,
+        views: Number(v.statistics?.viewCount) || 0,
+        bookmarks: 0,
+        media: thumb ? [{ type: 'link-video', preview: thumb, url }] : null,
+      });
+    }
+  }
+  if (!posts.length && errors.length) return { error: errors[0] };
   return { posts };
 }
 
-const IG_ACTOR = 'apify~instagram-hashtag-scraper';
-async function scrapeInstagram(topic, { perTopic }) {
-  if (!topic.igHashtags?.length) return { posts: [] };
-  const { items, error } = await callActor(IG_ACTOR, {
-    hashtags: topic.igHashtags,
-    resultsLimit: Math.max(5, Math.ceil(perTopic / topic.igHashtags.length)),
-  });
-  if (error) return { error };
-  const posts = [];
-  for (const g of items) {
-    if (!g || !g.id || !g.url) continue;
-    const text = (g.caption || '').slice(0, 2000);
-    if (keywordBlocked(text, g.ownerUsername, g.ownerFullName)) continue;
-    const publishedAt = g.timestamp ? new Date(g.timestamp) : null;
-    if (!publishedAt || isNaN(publishedAt.getTime())) continue;
-    posts.push({
-      id: `ig-${g.id}`,
-      topic: topic.key,
-      platform: 'instagram',
-      url: g.url,
-      authorName: g.ownerFullName || g.ownerUsername || null,
-      authorHandle: g.ownerUsername || null,
-      authorAvatar: null,
-      authorFollowers: null,
-      text,
-      lang: null,
-      publishedAt: publishedAt.toISOString(),
-      likes: g.likesCount ?? 0,
-      reposts: 0,
-      replies: g.commentsCount ?? 0,
-      views: g.videoViewCount ?? g.videoPlayCount ?? 0,
-      bookmarks: 0,
-      media: g.displayUrl ? [{ type: g.type === 'Video' ? 'link-video' : 'photo', preview: g.displayUrl, url: g.url }] : null,
-    });
-  }
-  return { posts };
-}
+// ---------- 调度 ----------
 
 const PLATFORMS = {
-  x: { scrape: scrapeX, share: 0.4 },
-  reddit: { scrape: scrapeReddit, share: 0.2 },
-  youtube: { scrape: scrapeYouTube, share: 0.2 },
-  instagram: { scrape: scrapeInstagram, share: 0.2 },
+  hn: { scrape: scrapeHackerNews, ready: hasHackerNews, share: 0.3 },
+  reddit: { scrape: scrapeReddit, ready: hasReddit, share: 0.35 },
+  youtube: { scrape: scrapeYouTube, ready: hasYouTube, share: 0.35 },
 };
 
+// 实际会跑的平台：SOCIAL_PLATFORMS 可裁剪（默认全部），再去掉没配凭证的
 export function enabledPlatforms() {
-  const conf = (process.env.SOCIAL_PLATFORMS || 'x,reddit,youtube,instagram')
+  const conf = (process.env.SOCIAL_PLATFORMS || 'hn,reddit,youtube')
     .split(',')
     .map((s) => s.trim())
     .filter((k) => PLATFORMS[k]);
-  return conf.length ? conf : ['x'];
+  return (conf.length ? conf : Object.keys(PLATFORMS)).filter((k) => PLATFORMS[k].ready());
+}
+
+// 没启用的平台及原因（cron 返回里带上，方便知道还差哪个凭证）
+export function skippedPlatforms() {
+  const out = {};
+  if (!hasReddit()) out.reddit = '未配置 REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET';
+  if (!hasYouTube()) out.youtube = '未配置 YOUTUBE_API_KEY';
+  return out;
 }
 
 // 跑一轮全平台×全专题抓取并入库。maxItems 为总预算（按平台 share 分配）。
 export async function runSocialScrape({ days = 7, maxItems = 400 } = {}) {
-  if (!hasApifyToken()) return { ok: false, reason: 'APIFY_TOKEN 未配置' };
-
   const platforms = enabledPlatforms();
   const seen = new Set();
   const posts = [];
@@ -270,13 +263,15 @@ export async function runSocialScrape({ days = 7, maxItems = 400 } = {}) {
   const byPlatform = {};
   const errors = {};
 
-  // 平台间串行（控制 Apify 并发配额），专题间并行
+  // 平台间串行，专题间并行
   for (const pk of platforms) {
     const P = PLATFORMS[pk];
     const perTopic = Math.max(6, Math.floor((maxItems * P.share) / TOPICS.length));
     const results = await Promise.all(
       TOPICS.map((t) =>
-        P.scrape(t, { days, perTopic }).then((r) => ({ topic: t.key, ...r }))
+        P.scrape(t, { days, perTopic })
+          .catch((err) => ({ error: String(err?.message || err) }))
+          .then((r) => ({ topic: t.key, ...r }))
       )
     );
     for (const r of results) {
@@ -285,7 +280,7 @@ export async function runSocialScrape({ days = 7, maxItems = 400 } = {}) {
         continue;
       }
       for (const p of r.posts) {
-        if (seen.has(p.id)) continue;
+        if (seen.has(p.id)) continue; // 同一帖命中多个专题时归先到的那个
         seen.add(p.id);
         posts.push(p);
         byTopic[p.topic] = (byTopic[p.topic] || 0) + 1;
@@ -295,9 +290,11 @@ export async function runSocialScrape({ days = 7, maxItems = 400 } = {}) {
   }
 
   const upserted = await upsertSocialPosts(posts);
+  const skipped = skippedPlatforms();
   return {
     ok: true,
     platforms,
+    ...(Object.keys(skipped).length ? { skipped } : {}),
     normalized: posts.length,
     upserted,
     byPlatform,

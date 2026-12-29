@@ -796,13 +796,13 @@ const PLATFORM_META = {
   reddit: { label: 'RD', color: '#ff6a2c', name: 'Reddit' },
   youtube: { label: 'YT', color: '#ff4444', name: 'YouTube' },
   instagram: { label: 'IG', color: '#e1548b', name: 'Instagram' },
+  hn: { label: 'HN', color: '#ff6600', name: 'Hacker News' },
 };
 const PLATFORM_FILTERS = [
   { key: '', label: '全部平台' },
-  { key: 'x', label: 'X' },
+  { key: 'hn', label: 'Hacker News' },
   { key: 'reddit', label: 'Reddit' },
   { key: 'youtube', label: 'YouTube' },
-  { key: 'instagram', label: 'Instagram' },
 ];
 
 function PlatformBadge({ platform }) {
@@ -1021,7 +1021,7 @@ function SocialStrip({ topicKey }) {
     return (
       <div className="mb-8 rounded-lg border border-dashed border-[var(--color-line)] px-5 py-4">
         <span className="tape text-[var(--color-mute-2)]">
-          社媒声量 · {status?.enabled === false || !status?.count ? '数据源就绪后每日自动抓取（需配置 APIFY_TOKEN）' : '该专题近 7 天暂无高互动帖'}
+          社媒声量 · {status?.enabled === false || !status?.count ? '数据源就绪后每日自动抓取' : '该专题近 7 天暂无高互动帖'}
         </span>
       </div>
     );
@@ -1117,7 +1117,7 @@ function SocialBoard() {
         <Loading text="扫描全网声量" />
       ) : posts.length === 0 ? (
         <Empty>
-          {status?.count ? '该筛选下暂无帖子' : '还没有社媒数据 —— 在 Vercel 配置 APIFY_TOKEN 后访问 /api/cron/social 抓一轮'}
+          {status?.count ? '该筛选下暂无帖子' : '近 7 天还没有抓到帖子 —— 每天自动抓一轮，也可访问 /api/cron/social 手动触发'}
         </Empty>
       ) : (
         <div className="space-y-3">
@@ -1565,7 +1565,7 @@ export default function App() {
         : activeTopic ? 'FOCUS TOPIC' : currentMode?.en;
   const headerSub =
     nav.view === 'social'
-      ? '重点专题在 X · Reddit · YouTube · Instagram 上的高热度 / 高增速内容'
+      ? '重点专题在 Hacker News · Reddit · YouTube 上的高热度 / 高增速内容'
       : nav.view === 'starred'
         ? '你标星的条目，存在本机浏览器'
         : activeTopic

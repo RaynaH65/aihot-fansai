@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 极简 .env 加载（仓库根目录 aihot-fansai/.env，gitignore 掉）：
-// 本地想开 DB/翻译/社媒抓取时，把 DATABASE_URL / MINIMAX_API_KEY / APIFY_TOKEN 放进去即可。
+// 本地想开 DB/翻译/社媒抓取时，把 DATABASE_URL / MINIMAX_API_KEY / REDDIT_CLIENT_ID+SECRET / YOUTUBE_API_KEY 放进去即可。
 try {
   const envPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env');
   if (fs.existsSync(envPath)) {
@@ -31,7 +31,7 @@ const { fetchHotTopics, fetchDaily, fetchDailyArchive } = await import('../web/a
 const { readWeekly, buildWeekly } = await import('../web/api/_weekly.js');
 const { applyStoredEnrichment, enrichInBackground, enrichMissingAndPersist, hideUntranslatedFreshPapers } =
   await import('../web/api/_enrich.js');
-const { runSocialScrape, hasApifyToken } = await import('../web/api/_social.js');
+const { runSocialScrape, skippedPlatforms } = await import('../web/api/_social.js');
 
 const PORT = process.env.PORT || 8787;
 const corsHeaders = {
@@ -145,7 +145,6 @@ http
       }
       if (subPath === 'cron/social') {
         if (!dbEnabled()) return sendJson(res, 200, { ok: false, reason: 'DATABASE_URL 未配置' });
-        if (!hasApifyToken()) return sendJson(res, 200, { ok: false, reason: 'APIFY_TOKEN 未配置' });
         const days = Math.min(parseInt(params.get('days') || '7', 10) || 7, 30);
         const maxItems = Math.min(parseInt(params.get('max') || '400', 10) || 400, 1200);
         const result = await runSocialScrape({ days, maxItems });
@@ -228,5 +227,5 @@ http
     console.log(`  GET /api/social  (社媒声量) · /api/cron/ingest · /api/cron/social (手动触发)`);
     console.log(`  DATABASE_URL    ${dbEnabled() ? '已配置 ✓（囤货+历史搜索开启）' : '未配置（无历史库，行为同以前）'}`);
     console.log(`  MINIMAX_API_KEY ${process.env.MINIMAX_API_KEY || process.env.MinimaxAPIKey ? '已配置 ✓（翻译+理由+亮点开启）' : '未配置（不翻译、不生成理由/亮点）'}`);
-    console.log(`  APIFY_TOKEN     ${process.env.APIFY_TOKEN ? '已配置 ✓（社媒抓取可用）' : '未配置（社媒抓取不可用）'}`);
+    console.log(`  社媒数据源      HN ✓${Object.entries(skippedPlatforms()).map(([k, v]) => ` · ${k} ✗（${v}）`).join('') || ' · Reddit ✓ · YouTube ✓'}`);
   });
