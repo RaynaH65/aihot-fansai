@@ -69,12 +69,15 @@ export default async function handler(req, res) {
       older.error = String(e?.message || e);
     }
 
-    // 历史库存量回填：每轮补最多 40 条旧数据的翻译/理由/亮点/配图，几天内逐步清完积压
+    // 历史库存量回填：每轮补一批旧数据的翻译/理由/亮点/配图（默认 120 条，?backfill=N 可调，上限 400）。
+    // 注意要多取一些再剔除「本轮刚处理过的」：之前直接取最新 40 条，而本轮条目里总有几十条还缺配图
+    // （配图每轮限抓 25 张），它们永远排在最前面，把 40 个名额占满 —— 回填实际上一条都没轮到过。
     let backfill = null;
     try {
-      const olds = await getBackfillItems(40);
+      const want = Math.min(Math.max(parseInt(u.searchParams.get('backfill') || '120', 10) || 120, 0), 400);
       const inCurrent = new Set(items.map((i) => i.url));
-      const targets = olds.filter((o) => !inCurrent.has(o.url));
+      const olds = want ? await getBackfillItems(want + items.length + 50) : [];
+      const targets = olds.filter((o) => !inCurrent.has(o.url)).slice(0, want);
       if (targets.length) {
         const bMap = {};
         for (const o of targets) bMap[o.url] = o._enrich;
