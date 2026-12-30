@@ -44,6 +44,9 @@ async function ensureSchema() {
   await sql`alter table items add column if not exists summary_zh text`;
   await sql`alter table items add column if not exists highlights jsonb`;
   await sql`alter table items add column if not exists image text`;
+  // 编辑判断针对的专题 key：null = 还没按「只给重点方向写」的新规则评估过（旧判断不展示）；
+  // '' = 评估过、不写判断；'t-music' 等 = 这条判断是对该方向写的
+  await sql`alter table items add column if not exists reason_topic text`;
 
   // 社媒声量表（Apify 抓 X 等平台的高互动帖）
   await sql`create table if not exists social_posts (
@@ -139,6 +142,7 @@ export async function saveEnrichment(enrich) {
         title_zh   = coalesce(${e.title_zh || null}, title_zh),
         summary_zh = coalesce(${e.summary_zh || null}, summary_zh),
         reason     = coalesce(${e.reason || null}, reason),
+        reason_topic = coalesce(${e.reason_topic ?? null}, reason_topic),
         highlights = coalesce(${e.highlights ? JSON.stringify(e.highlights) : null}, highlights),
         image      = coalesce(${e.image ?? null}, image)
       where url = ${url}
@@ -149,12 +153,12 @@ export async function saveEnrichment(enrich) {
 }
 
 // 取一批 url 的富化数据（翻译/理由/亮点/配图），用于在实时列表里附加。
-// 返回 { url: {title_zh, summary_zh, reason, highlights, image} }
+// 返回 { url: {title_zh, summary_zh, reason, reason_topic, highlights, image} }
 export async function getEnrichment(urls) {
   if (!sql || !Array.isArray(urls) || urls.length === 0) return {};
   await ensureSchema();
   const rows = await sql`
-    select url, title_zh, summary_zh, reason, highlights, image
+    select url, title_zh, summary_zh, reason, reason_topic, highlights, image
     from items where url = any(${urls})
   `;
   const map = {};
@@ -163,6 +167,7 @@ export async function getEnrichment(urls) {
       title_zh: r.title_zh,
       summary_zh: r.summary_zh,
       reason: r.reason,
+      reason_topic: r.reason_topic,
       highlights: r.highlights,
       image: r.image,
     };
@@ -183,7 +188,9 @@ function rowToItem(r) {
     publishedAt: r.published_at ? new Date(r.published_at).toISOString() : null,
     score: r.score,
     selected: r.selected,
-    reason: r.reason || null,
+    // 只展示按新规则写的判断（reason_topic 有值）；改版前每条都写的旧判断留在库里但不再下发
+    reason: (r.reason_topic && r.reason) || null,
+    reasonTopic: r.reason_topic || null,
     highlights: r.highlights || null,
     image: r.image || null,
   };
@@ -196,7 +203,7 @@ export async function getItemByUrl(url) {
   await ensureSchema();
   const rows = await sql`
     select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
-           published_at, score, selected, reason, highlights, image
+           published_at, score, selected, reason, reason_topic, highlights, image
     from items where url = ${url} limit 1
   `;
   return rows.length ? rowToItem(rows[0]) : null;
@@ -211,7 +218,7 @@ export async function recentItems({ mode = 'selected', category = null, since = 
   const sinceTs = since ? new Date(since) : null;
   const rows = await sql`
     select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
-           published_at, score, selected, reason, highlights, image
+           published_at, score, selected, reason, reason_topic, highlights, image
     from items
     where published_at is not null
       and (${selectedOnly}::boolean is false or selected is true)
@@ -233,7 +240,7 @@ export async function searchItems(q, take = 100) {
   if (!regex) return [];
   const rows = await sql`
     select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
-           published_at, score, selected, reason, highlights, image
+           published_at, score, selected, reason, reason_topic, highlights, image
     from items
     where title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
     order by published_at desc
@@ -253,7 +260,7 @@ export async function searchTopicItems(topic, take = 120) {
   const rows = topic.paperFocus
     ? await sql`
         select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
-               published_at, score, selected, reason, highlights, image
+               published_at, score, selected, reason, reason_topic, highlights, image
         from items
         where title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
            or (category = 'paper' and (title ~* ${PAPER_INTEREST_PG} or summary ~* ${PAPER_INTEREST_PG}
@@ -263,7 +270,7 @@ export async function searchTopicItems(topic, take = 120) {
       `
     : await sql`
         select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
-               published_at, score, selected, reason, highlights, image
+               published_at, score, selected, reason, reason_topic, highlights, image
         from items
         where title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
         order by published_at desc
@@ -282,7 +289,7 @@ export async function searchTopicItemsInRange(topic, start, end, take = 60) {
   const rows = topic.paperFocus
     ? await sql`
         select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
-               published_at, score, selected, reason, highlights, image
+               published_at, score, selected, reason, reason_topic, highlights, image
         from items
         where published_at >= ${start} and published_at < ${end}
           and (title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex}
@@ -292,7 +299,7 @@ export async function searchTopicItemsInRange(topic, start, end, take = 60) {
       `
     : await sql`
         select url, title, title_en, title_zh, summary, summary_zh, source, category, permalink,
-               published_at, score, selected, reason, highlights, image
+               published_at, score, selected, reason, reason_topic, highlights, image
         from items
         where published_at >= ${start} and published_at < ${end}
           and (title ~* ${regex} or summary ~* ${regex} or title_zh ~* ${regex} or summary_zh ~* ${regex})
@@ -336,22 +343,22 @@ export async function listWeeks(limit = 20) {
   }));
 }
 
-// 挑一批还缺富化数据的历史条目（翻译/理由/亮点/配图任一缺失），给 cron 回填用。
+// 挑一批还缺富化数据的历史条目（翻译/亮点/配图缺失，或编辑判断还没按新规则评估过），给 cron 回填用。
 // 返回「原始条目」形状 + 附带 _enrich（当前库内富化状态）。
 export async function getBackfillItems(limit = 40) {
   if (!sql) return [];
   await ensureSchema();
   const rows = await sql`
     select url, title, title_en, summary, source, category, permalink, published_at, score, selected,
-           title_zh, summary_zh, reason, highlights, image
+           title_zh, summary_zh, reason, reason_topic, highlights, image
     from items
     where (title_zh is null and title ~ '[A-Za-z]{4}')
        or highlights is null
-       or reason is null
+       or reason_topic is null
        or image is null
     -- 先补文字（翻译/理由/亮点），再补配图：配图每轮抓得少，缺图的条目成千上万，
     -- 不分先后的话它们会一直占着队列，缺理由的旧条目永远排不上
-    order by ((title_zh is null and title ~ '[A-Za-z]{4}') or highlights is null or reason is null) desc,
+    order by ((title_zh is null and title ~ '[A-Za-z]{4}') or highlights is null or reason_topic is null) desc,
              published_at desc
     limit ${limit}
   `;
@@ -371,6 +378,7 @@ export async function getBackfillItems(limit = 40) {
       title_zh: r.title_zh,
       summary_zh: r.summary_zh,
       reason: r.reason,
+      reason_topic: r.reason_topic,
       highlights: r.highlights,
       image: r.image,
     },

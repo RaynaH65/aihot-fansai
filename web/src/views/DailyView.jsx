@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { CatTag, Loading, Empty } from '../components/ui.jsx';
+import { CatTag, StarButton, Loading, Empty } from '../components/ui.jsx';
 
 // ============ 日报视图 ============
 
-export function DailyView({ data, onOpen }) {
+// date / setDate 由 App 持有（null = 最新那期）：点开某条进详情页再回来，还停在同一期
+export function DailyView({ data, onOpen, date, setDate }) {
   const [archive, setArchive] = useState(null);
-  const [date, setDate] = useState(null); // null = 最新那期
   const [pastReport, setPastReport] = useState(null);
 
   useEffect(() => {
@@ -82,19 +82,36 @@ export function DailyView({ data, onOpen }) {
             <span className="tape text-[var(--color-mute-2)]">{s.items.length} 条</span>
           </div>
           <div className="space-y-3">
-            {s.items.map((it, idx) => (
-              <a
-                key={idx}
-                href={it.sourceUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="card-hover block bg-[var(--color-card)] border border-[var(--color-line-2)] rounded-lg px-5 py-4"
-              >
-                <div className="text-[14.5px] font-bold tracking-[-0.02em] text-[var(--color-ink)] mb-1">{it.title}</div>
-                <p className="text-[13px] text-[var(--color-mute)] leading-relaxed clamp-2 whitespace-pre-line">{it.summary}</p>
-                <div className="tape text-[var(--color-mute-2)] mt-2.5 truncate !normal-case !tracking-normal">{it.sourceName}</div>
-              </a>
-            ))}
+            {s.items.map((it, idx) => {
+              // 日报条目 → 站内条目的最小形状（详情页打开后会按 url 去库里补全）
+              const item = {
+                url: it.sourceUrl,
+                title: it.title,
+                summary: it.summary,
+                source: it.sourceName,
+                permalink: it.permalink,
+                category: labelMap[s.label] || null,
+              };
+              // 极少数条目没有原文地址：没法进站内详情，退回直接打开 AIHOT 的页面
+              const open = () => (it.sourceUrl ? onOpen(item) : it.permalink && window.open(it.permalink, '_blank', 'noopener'));
+              return (
+                <article
+                  key={idx}
+                  onClick={open}
+                  role="link"
+                  tabIndex={0}
+                  onKeyDown={(e) => e.key === 'Enter' && open()}
+                  className="card-hover group cursor-pointer bg-[var(--color-card)] border border-[var(--color-line-2)] rounded-lg px-5 py-4"
+                >
+                  <div className="text-[14.5px] font-bold tracking-[-0.02em] text-[var(--color-ink)] mb-1 group-hover:text-[var(--color-accent)] transition-colors">{it.title}</div>
+                  <p className="text-[13px] text-[var(--color-mute)] leading-relaxed clamp-2 whitespace-pre-line">{it.summary}</p>
+                  <div className="mt-2.5 flex items-center gap-3">
+                    <span className="tape text-[var(--color-mute-2)] truncate !normal-case !tracking-normal flex-1 min-w-0">{it.sourceName}</span>
+                    {it.sourceUrl && <StarButton item={item} hideUntilHover />}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </section>
       ))}

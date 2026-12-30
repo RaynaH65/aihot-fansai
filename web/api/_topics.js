@@ -194,6 +194,22 @@ export function topicRelevant(topic, item) {
   return ((item.summary || '').match(new RegExp(src, 'gi')) || []).length >= 2;
 }
 
+// 「编辑判断」只给命中重点方向的条目写（沉默默认：判断出现本身就是信号）。
+// 返回这条资讯命中的专题列表（可能为空）。口径和专题页一致但不受 TOPIC_STRICT 影响：
+// 标题命中，或摘要里至少提到两次；论文只有落在内容兴趣域内才算命中「内容模型」。
+export function judgmentTopics(item) {
+  const title = `${item.title || ''} ${item.title_en || ''}`;
+  const summary = item.summary || '';
+  return TOPICS.filter((topic) => {
+    if (topic.paperFocus && item.category === 'paper' && PAPER_INTEREST_RE.test(`${title} ${summary}`)) return true;
+    let src = termReCache.get(topic.key);
+    if (!src) termReCache.set(topic.key, (src = buildTermRegex(topic.terms)));
+    if (!src) return false;
+    if (new RegExp(src, 'i').test(title)) return true;
+    return (summary.match(new RegExp(src, 'gi')) || []).length >= 2;
+  });
+}
+
 // 相关性后置过滤：Reddit/YouTube/X 的站内搜索都是模糊匹配（X 连作者昵称都命中），
 // 只保留标题/正文确实命中专题词的结果。ASCII 词走整词匹配，避免 dance 命中 abundance。
 const matchReCache = new Map();

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MODES, CATEGORIES, TOPICS } from './lib/constants.js';
 import { isoSinceDaysAgo, timeLabel, dateGroupKey, groupByDate } from './lib/format.js';
 import { encodeItemParam, decodeItemParam, navToParam, paramToNav } from './lib/nav.js';
-import { useStarred, StarCtx, useTheme } from './hooks.js';
+import { useStarred, StarCtx, useTheme, LAST_SEEN } from './hooks.js';
 import { Icon, I, ShareButton, ThemeToggle, Loading, Empty } from './components/ui.jsx';
-import { TimelineItem, DateDivider, HotTopics } from './components/feed.jsx';
+import { TimelineItem, DateDivider, HotTopics, SeenDivider } from './components/feed.jsx';
 import { SidebarContent } from './components/Sidebar.jsx';
 import { DailyView } from './views/DailyView.jsx';
 import { WeeklyView } from './views/WeeklyView.jsx';
@@ -35,9 +35,13 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [deepLinking, setDeepLinking] = useState(false); // 带 ?i= 进站、那一条还在路上
   const [drawer, setDrawer] = useState(false);
+  // 日报/周报当前看的是哪一期（null = 最新）。放在这里而不是视图内部：
+  // 点开某条进详情页时视图会被卸载，回来还得停在原来那一期
+  const [period, setPeriod] = useState(null);
   const searchRef = useRef(null);
   const { theme, resolved, cycle } = useTheme();
-  const logoSrc = resolved === 'light' ? '/logo.svg' : '/logo-dark.svg';
+  // 鲸鱼 RADAR 标（由仓库根目录 radar.png 抠出透明底）：浅色主题用墨色版，深色主题用浅色版
+  const logoSrc = resolved === 'light' ? '/radar-logo.png' : '/radar-logo-dark.png';
 
   // 详情页接入浏览器历史 + 地址栏 ?i=：
   // pushState 带上这条的 ?i=，所以浏览器返回/手势左滑/Esc 回列表时地址栏会自己退回去，
@@ -51,6 +55,18 @@ export default function App() {
     } catch {
       try { window.history.pushState({ fansaiDetail: true }, ''); } catch { /* ignore */ }
     }
+  };
+  // 日报/周报里的条目只有标题、来源这几样：先用手头的信息把详情页打开，
+  // 再去库里把完整的那条（中译、亮点、编辑判断、配图）捞回来补上。捞不到就保持精简版，「阅读原文」照样能用。
+  const openByUrl = (partial) => {
+    if (!partial?.url) return;
+    openItem(partial);
+    fetch(`/api/item?url=${encodeURIComponent(partial.url)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.item) setSelected((cur) => (cur?.url === partial.url ? { ...partial, ...d.item } : cur));
+      })
+      .catch(() => { /* 保持精简版 */ });
   };
   const closeDetail = () => {
     if (window.history.state?.fansaiDetail) return window.history.back(); // 触发 popstate 统一关闭
@@ -101,6 +117,7 @@ export default function App() {
     setNav(next);
     setSelected(null);
     setDrawer(false);
+    setPeriod(null);
     setCategory('all');
     setQuery('');
     setSubmittedQuery('');
@@ -257,6 +274,13 @@ export default function App() {
     return list;
   }, [data, extra.items, activeTopic, searching, submittedQuery, category]);
   const grouped = useMemo(() => groupByDate(items), [items]);
+  // 「上次看到这里」画在第一条发布时间不晚于上次来访的条目前面；
+  // 上面一条新的都没有（或全是新的、还没翻到分界处）就不画。搜索结果不是时间流，也不画。
+  const seenAt = useMemo(() => {
+    if (!LAST_SEEN || searching) return -1;
+    return items.findIndex((i) => new Date(i.publishedAt).getTime() <= LAST_SEEN);
+  }, [items, searching]);
+  const seenItem = seenAt > 0 ? items[seenAt] : null;
   const latestAt = data?.items?.[0]?.publishedAt;
   const showFilterBar = activeTopic || (nav.view === 'mode' && nav.mode !== 'daily' && nav.mode !== 'weekly');
 
@@ -273,14 +297,14 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <img
               src={logoSrc}
-              alt="FansAI"
-              className="h-[22px] w-auto"
+              alt="Radar"
+              className="h-[60px] w-auto"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
                 e.currentTarget.nextElementSibling.style.display = 'inline';
               }}
             />
-            <span style={{ display: 'none' }} className="font-bold tracking-tight text-[17px]">FansAI</span>
+            <span style={{ display: 'none' }} className="font-bold tracking-tight text-[17px]">RADAR</span>
             <span className="tape text-[var(--color-mute-2)] border border-[var(--color-line)] rounded px-1.5 py-0.5">内部</span>
           </div>
           <div className="tape text-[var(--color-mute-2)] mt-3 whitespace-nowrap">Intelligence Desk</div>
@@ -305,7 +329,7 @@ export default function App() {
           <button onClick={() => setDrawer(true)} aria-label="菜单" className="text-[var(--color-ink-2)]">
             <Icon d={I.menu} className="w-5 h-5" />
           </button>
-          <img src={logoSrc} alt="FansAI" className="h-[18px] w-auto" />
+          <img src={logoSrc} alt="Radar" className="h-[36px] w-auto" />
           <span className="tape text-[var(--color-mute-2)]">情报局</span>
           <span className="flex-1" />
           <span className="tape text-[var(--color-mute-2)]">{dateStamp}</span>
@@ -319,7 +343,7 @@ export default function App() {
           <div className="absolute inset-0 bg-[rgba(12,22,44,0.45)] backdrop-blur-[2px]" onClick={() => setDrawer(false)} />
           <div className="absolute left-0 top-0 bottom-0 w-[264px] bg-[var(--color-bg-2)]/85 glass border-r border-[var(--color-line)] p-4 overflow-y-auto anim-rise">
             <div className="flex items-center justify-between mb-4 px-1">
-              <img src={logoSrc} alt="FansAI" className="h-[20px] w-auto" />
+              <img src={logoSrc} alt="Radar" className="h-[48px] w-auto" />
               <button onClick={() => setDrawer(false)} aria-label="关闭" className="text-[var(--color-mute)]">
                 <Icon d={I.close} className="w-5 h-5" />
               </button>
@@ -431,11 +455,11 @@ export default function App() {
               )}
 
               {!loading && !error && data && Array.isArray(data.sections) && (
-                <DailyView data={data} onOpen={openItem} />
+                <DailyView data={data} onOpen={openByUrl} date={period} setDate={setPeriod} />
               )}
 
               {!loading && !error && nav.view === 'mode' && nav.mode === 'weekly' && data && (
-                <WeeklyView data={data} />
+                <WeeklyView data={data} onOpen={openByUrl} week={period} setWeek={setPeriod} />
               )}
 
               {!loading && !error && data && Array.isArray(data.items) && (
@@ -461,15 +485,20 @@ export default function App() {
                     const isCollapsed = collapsed.has(k);
                     return (
                       <div key={k} className="mb-2 anim-rise" style={{ animationDelay: `${Math.min(gi, 6) * 70}ms` }}>
+                        {/* 分界正好落在两天之间：线画在日期标题上面 */}
+                        {seenItem && group[0] === seenItem && <SeenDivider at={LAST_SEEN} count={seenAt} />}
                         <DateDivider k={k} count={group.length} collapsed={isCollapsed} onToggle={() => toggleDate(k)} />
                         {!isCollapsed &&
                           group.map((it, idx) => (
-                            <TimelineItem
-                              key={it.id || it.url}
-                              item={it}
-                              isLast={idx === group.length - 1}
-                              onOpen={openItem}
-                            />
+                            <div key={it.id || it.url}>
+                              {seenItem === it && idx > 0 && <SeenDivider at={LAST_SEEN} count={seenAt} />}
+                              <TimelineItem
+                                item={it}
+                                isLast={idx === group.length - 1 || group[idx + 1] === seenItem}
+                                onOpen={openItem}
+                                markNew={!searching}
+                              />
+                            </div>
                           ))}
                       </div>
                     );

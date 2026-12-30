@@ -39,3 +39,6 @@ export const CAT_META = {
   paper: { label: '论文', color: 'var(--color-cat-paper)' },
   tip: { label: '技巧', color: 'var(--color-cat-tip)' },
 };
+
+// 编辑判断针对的方向标签（item.reasonTopic → 「AI 音乐」）；没有或认不出时返回空串
+export const reasonTopicLabel = (key) => TOPICS.find((t) => t.key === key)?.label || '';

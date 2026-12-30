@@ -7,6 +7,7 @@ import { translateItems, needsTranslation } from './_translate.js';
 import { generateInsights } from './_reason.js';
 import { fetchImagesFor } from './_media.js';
 import { hasMinimaxKey } from './_minimax.js';
+import { judgmentTopics } from './_topics.js';
 
 // 把库里的富化数据应用到实时条目上（返回新数组，不改原对象）。
 // 返回 { items, enrichMap } —— enrichMap 供后续判断哪些还缺。
@@ -27,7 +28,12 @@ export async function applyStoredEnrichment(items) {
       next.title = e.title_zh;
     }
     if (e.summary_zh) next.summary = e.summary_zh;
-    if (e.reason) next.reason = e.reason;
+    // 编辑判断只下发按新规则写的（reason_topic 有值）：只有命中重点方向的条目才有，
+    // 改版前每条都写的旧判断留在库里但不展示
+    if (e.reason && e.reason_topic) {
+      next.reason = e.reason;
+      next.reasonTopic = e.reason_topic;
+    }
     if (e.highlights) next.highlights = e.highlights;
     if (e.image) next.image = e.image; // '' 表示试过没图，不覆盖已有值
     return next;
@@ -61,14 +67,38 @@ export async function enrichMissingAndPersist(items, enrichMap = {}, { light = f
       }
     }
 
-    // 2) 理由 + 亮点：库里两者都缺的才生成（老数据已有 reason 的只缺 highlights 也会重生成一次，成本可忽略）
-    const needI = items.filter((it) => {
+    // 2) 亮点 + 编辑判断。
+    //    亮点每条都要；编辑判断只给命中重点方向的条目写（见 _reason.js）。
+    //    reason_topic 记录评估结果：null = 没按新规则评估过，'' = 评估过不写，专题 key = 写了。
+    const topicsOf = (it) => {
+      const t = enrich[it.url];
       const e = enrichMap[it.url] || {};
-      return !e.reason || !e.highlights;
-    });
+      const zhTitle = t?.title_zh || e.title_zh || '';
+      return judgmentTopics({
+        title: `${zhTitle} ${it.title || ''}`,
+        title_en: it.title_en,
+        summary: t?.summary_zh || e.summary_zh || it.summary,
+        category: it.category,
+      });
+    };
+    const needI = [];
+    for (const it of items) {
+      const e = enrichMap[it.url] || {};
+      const unjudged = e.reason_topic === null || e.reason_topic === undefined;
+      if (e.highlights && !unjudged) continue;
+      const topics = unjudged ? topicsOf(it) : [];
+      if (e.highlights && !topics.length) {
+        // 没命中任何重点方向：直接记为「不写判断」，不用过模型
+        enrich[it.url] = { ...(enrich[it.url] || {}), reason_topic: '' };
+        continue;
+      }
+      needI.push({ it, topics, unjudged });
+    }
     if (needI.length && hasMinimaxKey()) {
+      const picked = needI.slice(0, light ? 30 : Infinity);
+      const byUrl = new Map(picked.map((n) => [n.it.url, n]));
       // 用中文版内容喂给模型（刚翻好的优先）
-      const forModel = needI.slice(0, light ? 30 : Infinity).map((it) => {
+      const forModel = picked.map(({ it, topics }) => {
         const t = enrich[it.url];
         const e = enrichMap[it.url] || {};
         return {
@@ -76,11 +106,21 @@ export async function enrichMissingAndPersist(items, enrichMap = {}, { light = f
           title: t?.title_zh || e.title_zh || it.title,
           summary: t?.summary_zh || e.summary_zh || it.summary,
           source: it.source,
+          topics,
         };
       });
       const iMap = await generateInsights(forModel);
       for (const [url, ins] of Object.entries(iMap)) {
-        enrich[url] = { ...(enrich[url] || {}), reason: ins.reason, highlights: ins.highlights };
+        const n = byUrl.get(url);
+        const patch = { ...(enrich[url] || {}) };
+        // 已有亮点的不覆盖（这类条目进来只是为了补判断）
+        if (!(enrichMap[url] || {}).highlights) patch.highlights = ins.highlights;
+        if (n?.unjudged) {
+          patch.reason = ins.reason;
+          patch.reason_topic = ins.reasonTopic;
+          if (ins.reason) stats.judged = (stats.judged || 0) + 1;
+        }
+        enrich[url] = patch;
         stats.insights++;
       }
     }

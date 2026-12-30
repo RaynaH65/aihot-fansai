@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { timeLabel, dateGroupKey, socialQueryFor, shortSource } from '../lib/format.js';
 import { Icon, I, StarButton, ShareButton, CatTag, Thumb } from '../components/ui.jsx';
 import { SocialCard } from './social.jsx';
+import { reasonTopicLabel } from '../lib/constants.js';
 
 // ============ 详情页 ============
 
@@ -37,7 +38,9 @@ export function DetailView({ item, onBack }) {
 
       <div className="flex items-center gap-3 mb-3">
         <CatTag category={item.category} />
-        <span className="tape text-[var(--color-mute-2)]">{dateGroupKey(item.publishedAt).replaceAll('-', '.')} {timeLabel(item.publishedAt)}</span>
+        {item.publishedAt && (
+          <span className="tape text-[var(--color-mute-2)]">{dateGroupKey(item.publishedAt).replaceAll('-', '.')} {timeLabel(item.publishedAt)}</span>
+        )}
         <span className="text-[11px] text-[var(--color-mute-2)] truncate">{item.source}</span>
       </div>
 
@@ -68,7 +71,7 @@ export function DetailView({ item, onBack }) {
 
       {item.reason && (
         <div className="rounded-lg bg-[var(--color-accent-soft)] border border-[rgba(141,156,255,0.16)] px-5 py-4 mb-4">
-          <div className="tape text-[var(--color-accent)] mb-1.5">编辑判断</div>
+          <div className="tape text-[var(--color-accent)] mb-1.5">编辑判断{reasonTopicLabel(item.reasonTopic) && ` · ${reasonTopicLabel(item.reasonTopic)}`}</div>
           <p className="text-[14px] leading-relaxed text-[var(--color-ink)]">{item.reason}</p>
         </div>
       )}
@@ -112,7 +115,7 @@ export function DetailView({ item, onBack }) {
           <div className="flex items-center gap-3 mb-3.5">
             <Icon d={I.flame} className="w-4 h-4 text-[var(--color-signal)]" />
             <h2 className="text-[15px] subhead">相关声量</h2>
-            <span className="tape text-[var(--color-mute-2)]">X 上关于「{socialQueryFor(item)}」的讨论</span>
+            <span className="tape text-[var(--color-mute-2)]">社媒上关于「{socialQueryFor(item)}」的讨论</span>
           </div>
           <div className="space-y-3">
             {related.map((p) => <SocialCard key={p.id} post={p} showTopic />)}

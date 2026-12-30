@@ -5,8 +5,8 @@ import { PlatformBadge } from './social.jsx';
 
 // ============ FansAI 周报（自建，不是上游那份通用周报） ============
 
-export function WeeklyView({ data }) {
-  const [week, setWeek] = useState(null);
+// week / setWeek 由 App 持有（null = 最新一期）：点开某条进详情页再回来，还停在同一期
+export function WeeklyView({ data, onOpen, week, setWeek }) {
   const [override, setOverride] = useState(null);
   const weeks = data?.weeks || [];
 
@@ -107,15 +107,14 @@ export function WeeklyView({ data }) {
             )}
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               {s.items.map((it) => (
-                <a
+                <button
                   key={it.url}
-                  href={it.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[12.5px] text-[var(--color-mute-2)] hover:text-[var(--color-accent)] transition-colors truncate max-w-full"
+                  type="button"
+                  onClick={() => onOpen(it)}
+                  className="text-left text-[12.5px] text-[var(--color-mute-2)] hover:text-[var(--color-accent)] transition-colors truncate max-w-full"
                 >
                   · {it.title}
-                </a>
+                </button>
               ))}
             </div>
           </section>

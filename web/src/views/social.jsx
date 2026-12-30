@@ -213,11 +213,17 @@ export function SortToggle({ sort, onChange }) {
   );
 }
 
+// 声量条默认展开的门槛：最热的一条都不到这个赞数，就说明这个专题这周在社媒上没什么动静，
+// 整块收成一行（点一下能展开），别让几条个位数赞的帖子把资讯挤到首屏外面
+const STRIP_MIN_LIKES = 20;
+
 // 专题页顶部的社媒声量条
 export function SocialStrip({ topicKey }) {
   const [posts, setPosts] = useState(null);
   const [sort, setSort] = useState('heat');
   const [status, setStatus] = useState(null);
+  const [forceOpen, setForceOpen] = useState(false);
+  useEffect(() => { setForceOpen(false); }, [topicKey]);
   useEffect(() => {
     let cancelled = false;
     setPosts(null);
@@ -239,6 +245,24 @@ export function SocialStrip({ topicKey }) {
           社媒声量 · {status?.enabled === false || !status?.count ? '数据源就绪后每日自动抓取' : '该专题近 7 天暂无高互动帖'}
         </span>
       </div>
+    );
+  }
+  const topLikes = posts ? Math.max(0, ...posts.map((p) => p.likes || 0)) : 0;
+  if (posts && !forceOpen && topLikes < STRIP_MIN_LIKES) {
+    return (
+      <button
+        type="button"
+        onClick={() => setForceOpen(true)}
+        className="mb-8 w-full flex items-center gap-3 rounded-lg border border-dashed border-[var(--color-line)] px-5 py-3 text-left hover:border-[var(--hover-border)] transition-colors group"
+      >
+        <Icon d={I.flame} className="w-4 h-4 flex-none text-[var(--color-mute-2)]" />
+        <span className="tape text-[var(--color-mute-2)] flex-1 min-w-0 truncate">
+          社媒声量 · 近 7 天热度不高（最高 {topLikes} 赞）
+        </span>
+        <span className="tape text-[var(--color-mute-2)] group-hover:text-[var(--color-accent)] transition-colors flex-none inline-flex items-center gap-1">
+          看 {posts.length} 条 <Icon d={I.chev} className="w-3 h-3" />
+        </span>
+      </button>
     );
   }
   return (

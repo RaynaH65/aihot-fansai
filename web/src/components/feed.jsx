@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { timeLabel, dateLabel, relTime } from '../lib/format.js';
 import { Icon, I, StarButton, CatTag, Thumb, Highlights, DupeLine } from './ui.jsx';
+import { isNewSince } from '../hooks.js';
+import { reasonTopicLabel } from '../lib/constants.js';
 
 // ============ 资讯卡片 ============
 
-export function NewsCard({ item, onOpen, dense = false }) {
+// markNew：上次来访之后才收录的条目挂一个「新」（只在信息流里开，收藏页不需要）
+export function NewsCard({ item, onOpen, dense = false, markNew = false }) {
   return (
     <article
       onClick={() => onOpen(item)}
@@ -21,6 +24,9 @@ export function NewsCard({ item, onOpen, dense = false }) {
           <div className="flex items-center gap-3 mb-2">
             <CatTag category={item.category} />
             <span className="text-[11px] text-[var(--color-mute-2)] truncate">{item.source}</span>
+            {markNew && isNewSince(item) && (
+              <span className="flex-none tape text-[var(--color-accent)] bg-[var(--color-accent-soft)] px-1.5 py-0.5 rounded">新</span>
+            )}
             <span className="flex-1" />
             <StarButton item={item} hideUntilHover />
           </div>
@@ -36,7 +42,7 @@ export function NewsCard({ item, onOpen, dense = false }) {
           <Highlights items={item.highlights} className="mt-2.5" />
           {item.reason && (
             <div className="mt-3 pl-3 border-l-2 border-[var(--color-accent-deep)] text-[12.5px] leading-relaxed text-[var(--color-ink-2)]">
-              <span className="tape text-[var(--color-accent)] mr-2">编辑判断</span>
+              <span className="tape text-[var(--color-accent)] mr-2">编辑判断{reasonTopicLabel(item.reasonTopic) && ` · ${reasonTopicLabel(item.reasonTopic)}`}</span>
               {item.reason}
             </div>
           )}
@@ -53,7 +59,7 @@ export function NewsCard({ item, onOpen, dense = false }) {
   );
 }
 
-export function TimelineItem({ item, isLast, onOpen }) {
+export function TimelineItem({ item, isLast, onOpen, markNew = false }) {
   return (
     <div className="flex gap-0 sm:gap-5 relative">
       {/* 时间轨（桌面端） */}
@@ -65,8 +71,22 @@ export function TimelineItem({ item, isLast, onOpen }) {
         {!isLast && <div className="w-px flex-1 bg-[var(--color-line-2)] mt-1.5" />}
       </div>
       <div className="flex-1 min-w-0 pb-4">
-        <NewsCard item={item} onOpen={onOpen} />
+        <NewsCard item={item} onOpen={onOpen} markNew={markNew} />
       </div>
+    </div>
+  );
+}
+
+// 「上次看到这里」分界线：线以上是上次来访之后发布的
+export function SeenDivider({ at, count }) {
+  const b = new Date(at + 8 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  const stamp = `${p(b.getUTCMonth() + 1)}.${p(b.getUTCDate())} ${p(b.getUTCHours())}:${p(b.getUTCMinutes())}`;
+  return (
+    <div className="flex items-center gap-3 my-3 sm:pl-[68px]" role="separator">
+      <span className="flex-1 h-px bg-[var(--color-accent-deep)] opacity-60" />
+      <span className="tape text-[var(--color-accent)]">上次看到这里 · {stamp} · 以上 {count} 条是新的</span>
+      <span className="flex-1 h-px bg-[var(--color-accent-deep)] opacity-60" />
     </div>
   );
 }
